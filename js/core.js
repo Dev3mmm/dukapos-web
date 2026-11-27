@@ -89,6 +89,13 @@ export function findProducts(q, limit = 30) {
   }
   return out.slice(0, limit);
 }
+// The products sold most in the last 60 days: the only tiles the Sell page shows by itself.
+export async function frequent(n = 12, days = 60) {
+  const sales = (await db.range('sales', 'ts', Date.now() - days * 86400000, Date.now() + 1)).filter((s) => !s.voided);
+  const q = new Map();
+  for (const s of sales) for (const i of s.items) if (i.pid) q.set(i.pid, (q.get(i.pid) || 0) + i.qty);
+  return [...q.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => state.byId.get(id)).filter(Boolean).slice(0, n);
+}
 export const lowStock = () => state.products.filter((p) => p.stock <= p.minStock);
 
 export async function receiveStock(pid, qty, cost, note = '') {

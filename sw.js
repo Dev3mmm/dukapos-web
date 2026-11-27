@@ -1,8 +1,8 @@
 // Offline cache: the whole till is static files, so cache them all and serve cache-first.
-const VER = 'dukapos-v23';
+const VER = 'dukapos-v25';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/core.js', 'js/sync.js', 'js/i18n.js', 'js/escpos.js', 'js/db.js', 'js/util.js', 'js/ui.js', 'js/scan.js',
+  'js/app.js', 'js/core.js', 'js/sync.js', 'js/i18n.js', 'js/escpos.js', 'js/db.js', 'js/util.js', 'js/ui.js', 'js/scan.js', 'js/lookup.js',
   'js/views/sell.js', 'js/views/stock.js', 'js/views/people.js', 'js/views/money.js', 'js/views/more.js',
   'vendor/zxing.min.js', 'icons/icon-192.png', 'icons/icon-512.png',
 ];

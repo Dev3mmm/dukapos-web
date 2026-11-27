@@ -4,6 +4,7 @@ import * as db from '../db.js';
 import { h, money, num, toast, csvParse, csvCell, download } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 import { openScanner } from '../scan.js';
+import { lookupBarcode } from '../lookup.js';
 
 const UNITS = ['pcs', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
 let filter = 'all'; let page = 0; let q = '';
@@ -65,7 +66,28 @@ export function render() {
       minStock: inp({ type: 'number', inputmode: 'decimal', value: p.minStock === undefined ? '' : p.minStock }),
       vat: sel(Object.entries(C.VAT_NAMES), p.vat || 'B'),
     };
-    const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; } }) }, t('Scan'));
+    const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
+    const note = h('div', { class: 'bcnote', hidden: true });
+    const checkCode = async () => {
+      const code = f.barcode.value.trim(); note.hidden = true; note.replaceChildren();
+      if (!code) return;
+      const ex = C.S.products.find((x) => x.barcode === code && x.id !== p.id);
+      if (ex) {
+        note.hidden = false;
+        note.append(h('b', {}, 'Already in your shop'), h('div', {}, ex.name + ' · ' + money(ex.price) + ' · ' + ex.stock + ' ' + (ex.unit || 'pcs') + ' in stock'),
+          h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { close(); edit(ex); } }, 'Open it'), h('button', { class: 'btn sm ghost', onclick: () => { close(); receive(ex); } }, '+ Stock')));
+        return;
+      }
+      if (!p.id && !f.name.value.trim()) {
+        const r = await lookupBarcode(code);
+        if (r && f.barcode.value.trim() === code && !f.name.value.trim()) {
+          note.hidden = false;
+          note.append(h('b', {}, 'Found online'), h('div', {}, r.name), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { f.name.value = r.name; if (r.category && !f.category.value) f.category.value = r.category; note.hidden = true; } }, 'Use this name')),
+            h('small', {}, 'Suggested by Open Food Facts. Check it, then set your own price.'));
+        }
+      }
+    };
+    f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
         Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
@@ -74,7 +96,7 @@ export function render() {
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)),
+      field(t('Name'), f.name), h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),

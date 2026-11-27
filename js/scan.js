@@ -13,7 +13,7 @@ function loadZxing() {
 }
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
-export function openScanner({ continuous = false, onCode, search, pick, create }) {
+export function openScanner({ continuous = false, onCode, search, pick, create, lookup }) {
   let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true;
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
@@ -49,13 +49,14 @@ export function openScanner({ continuous = false, onCode, search, pick, create }
   function handle(code) {
     const now = Date.now();
     const ae = document.activeElement; if (ae && ae.tagName === 'INPUT' && ae !== typed && box.contains(ae)) return; // typing a name or price: ignore the camera
-    // the same code is counted again only after the camera has looked away from it, or after 10 seconds
-    if (code === last && ((!clear && now - lastAt < 10000) || now - lastAt < 1200)) return;
+    // the same code is counted again only after the camera has looked away from it (use the + button for more of the same)
+    if (code === last && (!clear || now - lastAt < 1200)) return;
     last = code; lastAt = now; clear = false; beep();
     const r = onCode(code); const msg = r && r.msg !== undefined ? r.msg : r;
     unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
-    if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50); } }
+    if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50);
+      if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { nName.value = f.name; nHead.textContent = 'New barcode ' + code + ': name found online, check it'; } }); } }
     if (!continuous) close();
   }
   function close() {

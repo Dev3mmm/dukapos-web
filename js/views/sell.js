@@ -2,6 +2,7 @@ import * as C from '../core.js';
 import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
 import { modal, field, inp, askPin } from '../ui.js';
 import { openScanner } from '../scan.js';
+import { lookupBarcode } from '../lookup.js';
 import { receiptBytes, toBase64 } from '../escpos.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
@@ -22,9 +23,17 @@ export function render() {
     else cart.push({ pid: p.id, name: p.name, price: p.price, cost: p.cost, qty, unit: p.unit, vat: p.vat || 'B' });
     drawCart();
   };
+  let freq = [];
+  const loadFrequent = async () => { freq = await C.frequent(12); if (!search.value.trim()) showResults(); };
   const showResults = () => {
-    const list = C.findProducts(search.value, 24);
-    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, C.S.products.length ? 'Nothing found. ' : 'No products yet. Add them in Stock (+ Add product or Import CSV), or sell an item without saving it. ',
+    const q = search.value.trim();
+    if (!q) {
+      results.replaceChildren(...(freq.length ? [h('div', { class: 'tiles-head' }, 'Sold most often'), ...freq.map((p) => tile(p))]
+        : [h('div', { class: 'empty' }, C.S.products.length ? 'Scan a barcode or type a name to find a product. The items you sell most will show up here.' : 'No products yet. Add them in Stock (+ Add product or Import CSV), or scan a barcode and add it on the spot.')]));
+      return;
+    }
+    const list = C.findProducts(q, 24);
+    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, 'Nothing found. ',
       C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null)]));
   };
   function outOfStock(p) {
@@ -190,7 +199,7 @@ export function render() {
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
-        cart = []; discount = 0; close(); drawCart(); search.value = ''; showResults();
+        cart = []; discount = 0; close(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
         showReceipt(sale, bal);
       } catch (e) { toast(e.message); btn.disabled = false; }
@@ -210,9 +219,9 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null }) }, t('Scan'))),
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode }) }, t('Scan'))),
     h('div', { class: 'sell-grid' }, results, cartBox), bar);
-  showResults(); drawCart();
+  showResults(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
   return root;
 }
