@@ -113,3 +113,6 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
   .receipt{max-width:none;font-size:11px}
   @page{margin:2mm}
 }
+
+.stk{margin:.5em 0;padding:.6em;background:#f1f8f4;border:1px solid #cfe5d8;border-radius:10px}
+.stkmsg{margin-top:.4em;font-size:.92em}.stkmsg.ok{color:var(--g);font-weight:600}.stkmsg.bad{color:var(--red)}

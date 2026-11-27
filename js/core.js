@@ -372,6 +372,10 @@ export async function ingestMpesa(text, ts = Date.now()) {
   await db.put('mpesa', rec);
   return rec;
 }
+export async function addStkReceipt({ code, amount, phone }) {
+  if (!code || await db.get('mpesa', code)) return;
+  await db.put('mpesa', { id: code, code, amount, name: '', phone: phone || '', ts: Date.now(), status: 'unmatched', source: 'stk' });
+}
 export async function unmatchedMpesa(maxAgeH = 12) {
   return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
 }

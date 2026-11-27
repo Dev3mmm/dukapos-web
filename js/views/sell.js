@@ -1,9 +1,10 @@
 import * as C from '../core.js';
-import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt } from '../util.js';
+import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
 import { modal, field, inp, askPin } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { receiptBytes, toBase64 } from '../escpos.js';
 import { t } from '../i18n.js';
+import * as Sync from '../sync.js';
 
 let cart = [];
 let discount = 0;
@@ -108,6 +109,50 @@ export function render() {
     if (un.length) mp.append(h('small', {}, 'M-Pesa received lately (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { all('mpesa'); f.mpesa.value = Math.min(m.amount, tot.total); f.cash.value = tot.total - num(f.mpesa.value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, m.name.split(' ')[0] + ' ' + money(m.amount))));
     refresh();
 
+    // --- M-Pesa STK push: the customer gets the PIN prompt on their own phone ---
+    const stkMsg = h('div', { class: 'stkmsg' });
+    const stkBtn = h('button', { class: 'btn', onclick: () => startStk() }, 'Ask customer to pay by M-Pesa (STK push)');
+    const stkBox = h('div', { class: 'stk', hidden: true }, stkBtn, stkMsg);
+    (async () => { if (await Sync.stkReady()) stkBox.hidden = false; })();
+    const alive = () => document.body.contains(stkBox);
+    async function startStk() {
+      const ph = normPhone(phone.value); if (!ph) return toast('Type the customer phone number first');
+      const v0 = vals(); let amt = num(f.mpesa.value);
+      if (!amt) amt = Math.max(0, tot.total - v0.cash - v0.card - v0.credit) || tot.total;
+      if (amt <= 0) return toast('Nothing left to pay');
+      if (amt % 1) return toast('STK push needs a whole amount, change the M-Pesa amount');
+      f.mpesa.value = amt; if (v0.cash + amt > tot.total) f.cash.value = Math.max(0, tot.total - amt - v0.card - v0.credit) || ''; refresh();
+      stkBtn.disabled = true; stkMsg.className = 'stkmsg'; stkMsg.textContent = 'Sending the request to ' + showPhone(ph) + '...';
+      try {
+        const { id } = await Sync.stkPush(ph, amt, C.S.shop.name);
+        stkMsg.textContent = 'Request sent. Ask the customer to enter their M-Pesa PIN...';
+        for (let i = 0; i < 56; i++) {
+          await new Promise((r) => setTimeout(r, 2500)); if (!alive()) return;
+          const s = await Sync.stkStatus(id);
+          if (s.status === 'success') {
+            beep(); stkMsg.className = 'stkmsg ok';
+            if (s.receipt) { ref.value = s.receipt; mp.dataset.pick = s.receipt; await C.addStkReceipt({ code: s.receipt, amount: amt, phone: ph }); stkMsg.textContent = 'Paid ' + money(amt) + '. M-Pesa code ' + s.receipt + ' filled in.'; }
+            else stkMsg.textContent = 'Paid ' + money(amt) + '. ' + (s.reason || 'Pick the code from the M-Pesa list above.');
+            refresh(); stkBtn.disabled = false; return;
+          }
+          if (s.status === 'failed' || s.status === 'timeout') { stkMsg.className = 'stkmsg bad'; stkMsg.textContent = s.reason || 'The payment did not go through.'; stkBtn.disabled = false; return; }
+        }
+        stkMsg.className = 'stkmsg bad'; stkMsg.textContent = 'No answer yet. Check the M-Pesa list above, or try again.';
+      } catch (e) { stkMsg.className = 'stkmsg bad'; stkMsg.textContent = e.message; }
+      stkBtn.disabled = false;
+    }
+    // --- the M-Pesa SMS read by the Android app fills the code in as soon as it arrives ---
+    const onMp = (ev) => {
+      if (!alive()) return removeEventListener('mpesa-in', onMp);
+      const m = ev.detail; if (!m || ref.value.trim()) return;
+      const want = num(f.mpesa.value); const v1 = vals(); const left = tot.total - v1.cash - v1.card - v1.credit;
+      if (!((want && Math.abs(m.amount - want) < 0.5) || (!want && (Math.abs(m.amount - tot.total) < 0.5 || Math.abs(m.amount - left) < 0.5)))) return;
+      if (!want) { f.mpesa.value = m.amount; f.cash.value = Math.max(0, tot.total - m.amount - v1.card - v1.credit) || ''; }
+      ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name;
+      stkMsg.className = 'stkmsg ok'; stkMsg.textContent = 'M-Pesa received: ' + money(m.amount) + (m.name ? ' from ' + m.name : '') + '. Code ' + m.code + ' filled in.'; stkBox.hidden = false; beep(); refresh();
+    };
+    addEventListener('mpesa-in', onMp);
+
     const doSale = async (btn) => {
       const v = vals();
       if (v.credit > 0 && !normPhone(phone.value)) return toast('Credit needs the customer phone number');
@@ -129,7 +174,7 @@ export function render() {
     const close = modal('Pay ' + money(tot.total), h('div', { class: 'pay' },
       h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'credit'].map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + (m === 'mpesa' ? 'M-Pesa' : m)))),
       h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), field(t('Card'), f.card), field(t('Credit (pay later)'), f.credit)),
-      tender, mp, field('M-Pesa code', ref), credRow, info,
+      tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,
       h('hr'),
       h('div', { class: 'cust' }, h('b', {}, t('Customer (optional, for receipt)')),
         h('div', { class: 'grid2' }, field(t('Phone'), phone), field(t('Name'), cname)),

@@ -89,6 +89,7 @@ async function settingsPanel() {
       h('h4', {}, 'Staff PINs'), h('div', { class: 'grid2' }, field('Owner PIN', f.op, 'Sees money, costs, settings'), field('Cashier PIN', f.cp, 'Can sell, scan, receive stock, take credit payments')),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
     cloudCard(),
+    stkCard(),
     h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),
     h('div', { class: 'card' }, h('h4', {}, 'This device'), h('p', {}, connected ? 'Android app connected: texts go out from this phone and M-Pesa messages are read automatically.' : 'Running in the browser. Install the Android app for automatic SMS and M-Pesa reading.'),
@@ -117,6 +118,27 @@ function cloudCard() {
       h('button', { class: 'btn ghost danger', onclick: async () => { if (await confirmBox('Stop syncing on this device? Your shop data stays here.', 'Disconnect')) { await Sync.unlink(); location.reload(); } } }, 'Disconnect')),
     field('Extend plan', renewIn), h('button', { class: 'btn sm', onclick: async () => { try { await Sync.renew(renewIn.value); toast('Plan extended'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Add code'));
   return card;
+}
+function stkCard() {
+  const card = h('div', { class: 'card' }, h('h4', {}, 'M-Pesa STK push'));
+  if (!Sync.status().linked) { card.append(h('p', {}, 'Turn on cloud sync above first. STK push needs the internet and the cloud plan: the customer gets a PIN prompt on their own phone and the M-Pesa code fills in by itself.')); return card; }
+  const box = h('div', {}); card.append(box);
+  const f = { env: sel([['sandbox', 'Sandbox (testing, no real money)'], ['live', 'Live (real money)']], 'sandbox'), type: sel([['till', 'Till number (Buy Goods)'], ['paybill', 'Paybill']], 'till'),
+    key: inp({ placeholder: 'Consumer key' }), secret: inp({ type: 'password', placeholder: 'Consumer secret' }), shortcode: inp({ inputmode: 'numeric', placeholder: 'Business shortcode (store or paybill number)' }),
+    partyB: inp({ inputmode: 'numeric', placeholder: 'Till number customers pay (if different)' }), passkey: inp({ type: 'password', placeholder: 'Lipa na M-Pesa passkey' }), account: inp({ placeholder: 'Account reference, max 12 letters (optional)' }) };
+  const draw = async () => {
+    let info = {}; try { info = await Sync.stkInfo(); } catch (e) { box.replaceChildren(h('p', { class: 'bad' }, navigator.onLine ? e.message : 'Connect to the internet to change this.')); return; }
+    box.replaceChildren(
+      h('p', { class: info.configured ? 'ok' : '' }, info.configured ? 'Set up: ' + (info.env === 'live' ? 'LIVE' : 'sandbox') + ', ' + (info.type === 'paybill' ? 'paybill ' : 'till ') + (info.partyB || info.shortcode) + '. Re-enter all the details to change them.' : 'Not set up yet. Enter the details from your Safaricom Daraja app (developer.safaricom.co.ke). Going live needs Safaricom approval for your Till or Paybill.'),
+      h('div', { class: 'grid2' }, field('Mode', f.env), field('Type', f.type)), h('div', { class: 'grid2' }, field('Consumer key', f.key), field('Consumer secret', f.secret)),
+      h('div', { class: 'grid2' }, field('Shortcode', f.shortcode), field('Till (Buy Goods only)', f.partyB)), h('div', { class: 'grid2' }, field('Passkey', f.passkey), field('Account reference', f.account)),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async (e) => {
+        e.target.disabled = true;
+        try { await Sync.stkConfigure({ env: f.env.value, type: f.type.value, key: f.key.value, secret: f.secret.value, shortcode: f.shortcode.value, partyB: f.partyB.value, passkey: f.passkey.value, account: f.account.value }); ['key', 'secret', 'passkey'].forEach((k) => (f[k].value = '')); toast('Saved. Safaricom accepted the key and secret.', 4000); draw(); }
+        catch (er) { toast(er.message, 5000); e.target.disabled = false; }
+      } }, 'Save and test')));
+  };
+  draw(); return card;
 }
 function printerBox() {
   const B = window.AndroidBridge; if (!B || !B.btDevices) return null;

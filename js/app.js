@@ -89,7 +89,7 @@ async function background() {
 }
 
 // Callbacks used by the Android wrapper.
-window.onMpesaSms = async (text, ts) => { const r = await C.ingestMpesa(text, ts || Date.now()); if (r) { toast('M-Pesa ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); } };
+window.onMpesaSms = async (text, ts) => { const r = await C.ingestMpesa(text, ts || Date.now()); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast('M-Pesa ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); } };
 window.onSmsResult = (id, ok, err) => C.smsResult(id, ok, err);
 window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, text); };
 

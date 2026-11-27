@@ -5,7 +5,7 @@ import * as db from './db.js';
 import * as C from './core.js';
 
 export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa'];
-export const DEFAULT_URL = '';
+export const DEFAULT_URL = 'https://dukapos-sync.mtandaokonnect.workers.dev';
 const state = { cfg: null, running: false, last: 0, error: '', timer: null, listeners: [] };
 export const status = () => ({ linked: !!(state.cfg && state.cfg.key), last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
 export const onStatus = (fn) => state.listeners.push(fn);
@@ -94,4 +94,18 @@ export function start(onChange) {
   state.timer = setInterval(run, 60000);
   addEventListener('online', run);
   run();
+}
+
+// ---------- M-Pesa STK push (the server holds the shop's Safaricom keys; the till only asks) ----------
+let stkReadyCache;
+export const stkInfo = () => call('/stk/info', {}, state.cfg.key);
+export async function stkConfigure(c) { stkReadyCache = undefined; return call('/stk/config', c, state.cfg.key); }
+export const stkPush = (phone, amount, ref) => call('/stk/push', { phone, amount, ref }, state.cfg.key);
+export const stkStatus = (id) => call('/stk/status', { id }, state.cfg.key);
+// True only when the shop is linked, online and has saved its Safaricom details.
+export async function stkReady() {
+  if (!state.cfg || !state.cfg.key || !navigator.onLine) return false;
+  if (stkReadyCache !== undefined) return stkReadyCache;
+  try { stkReadyCache = !!(await stkInfo()).configured; } catch { return false; }
+  return stkReadyCache;
 }
