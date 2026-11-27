@@ -53,3 +53,12 @@ export function askPin(label = 'Owner PIN') {
     const close = modal(label, h('div', {}, i, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: go }, 'OK'))), { onClose: () => res(null) });
   });
 }
+
+// Android Back button: close the scanner or the top dialog first. Returns true when something was closed.
+window.dukaBack = () => {
+  const layers = [...document.querySelectorAll('.scan-overlay, .modal-wrap')];
+  const top = layers[layers.length - 1]; if (!top) return false;
+  const btn = top.querySelector('.x') || [...top.querySelectorAll('button')].find((b) => /^(Done|Cancel)$/.test(b.textContent.trim()));
+  if (btn) { btn.click(); return true; }
+  top.remove(); return true;
+};

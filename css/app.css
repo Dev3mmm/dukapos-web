@@ -157,3 +157,5 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 .chk.later{background:#fff8e6;border:1px solid #f0d99a;border-radius:10px;padding:.55em .7em;font-weight:600;margin:0 0 .5em}
 
 .stkmsg.hint{color:#8a5a00}
+
+@media(max-width:560px){.subtabs{flex-wrap:wrap;overflow-x:visible;gap:0}.subtabs button{flex:1 1 auto;padding:.55em .55em;font-size:.93em;text-align:center}}
