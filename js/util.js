@@ -110,3 +110,9 @@ export function csvParse(text) {
   return rows.filter((r) => r.some((x) => x.trim()));
 }
 export const csvCell = (v) => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+
+// The DOM prints the word "null"/"false" when an empty slot is passed to append/replaceChildren; drop empty slots instead.
+for (const m of ['append', 'prepend', 'replaceChildren']) {
+  const orig = Element.prototype[m];
+  Element.prototype[m] = function (...k) { return orig.apply(this, k.flat(2).filter((x) => x != null && x !== false)); };
+}

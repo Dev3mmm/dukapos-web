@@ -60,6 +60,7 @@ export function render() {
 
   function drawCart() {
     const tot = C.cartTotals(cart, discount);
+    cartBox.classList.toggle('filled', cart.length > 0);
     cartBox.replaceChildren(
       cart.length ? h('div', { class: 'lines' }, cart.map((l, idx) => h('div', { class: 'line' },
         h('div', { class: 'ln-name' }, h('b', {}, l.name),
