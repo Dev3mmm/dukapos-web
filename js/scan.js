@@ -1,5 +1,5 @@
 // Camera barcode scanner. Native BarcodeDetector when the phone has it, ZXing (lazy-loaded, cached offline) otherwise.
-import { h, beep, toast } from './util.js';
+import { h, beep, toast, money } from './util.js';
 
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
 // EAN/UPC numbers end in a check digit. A misread (upside-down, blurry, half a code) almost never passes it.
@@ -20,7 +20,7 @@ function loadZxing() {
 }
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
-export function openScanner({ continuous = false, onCode, search, pick, create, lookup, undo }) {
+export function openScanner({ continuous = false, onCode, search, pick, create, lookup, undo, cartApi }) {
   let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true, streak = { code: '', n: 0, t: 0 };
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
@@ -33,7 +33,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
   const find = search ? h('input', { class: 'scan-type', placeholder: 'Not found? Type the product name and tap it', oninput: (e) => {
     const q = e.target.value.trim(); res.replaceChildren();
     if (q.length < 2) return;
-    search(q).slice(0, 6).forEach((p) => res.append(h('button', { class: 'scan-hit', onclick: () => { const m = pick(p, unknown); unknown = ''; status.textContent = m || 'Added ' + p.name; find.value = ''; res.replaceChildren(); beep(); } }, h('b', {}, p.name), h('small', {}, p.barcode ? p.barcode : 'no barcode saved'))));
+    search(q).slice(0, 6).forEach((p) => res.append(h('button', { class: 'scan-hit', onclick: () => { const m = pick(p, unknown); unknown = ''; status.textContent = m || 'Added ' + p.name; find.value = ''; res.replaceChildren(); beep(); renderCart(); } }, h('b', {}, p.name), h('small', {}, p.barcode ? p.barcode : 'no barcode saved'))));
   } }) : null;
   // Barcode not in the system: name, price, optional stock, then Add item.
   const nName = h('input', { class: 'scan-type', placeholder: 'Product name' });
@@ -45,16 +45,29 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     if (!nName.value.trim()) return toast('Type the product name');
     if (!(price > 0)) return toast('Type the selling price');
     nBtn.disabled = true;
-    try { const m = await create({ code: unknown, name: nName.value.trim(), price, stock: parseFloat(nStock.value) || 0 }); status.textContent = m || 'Added'; newBox.hidden = true; nName.value = nPrice.value = nStock.value = ''; unknown = ''; beep(); }
+    try { const m = await create({ code: unknown, name: nName.value.trim(), price, stock: parseFloat(nStock.value) || 0 }); status.textContent = m || 'Added'; renderCart(); newBox.hidden = true; nName.value = nPrice.value = nStock.value = ''; unknown = ''; beep(); }
     catch (e) { toast(e.message); }
     nBtn.disabled = false;
   } }, 'Add item');
   const newBox = create ? h('div', { class: 'scan-new', hidden: true }, nHead, nName, nPrice, nStock, nBtn) : null;
+  // What has been scanned so far in this sale, visible while the camera stays open.
+  const cartBox = cartApi ? h('div', { class: 'scan-cart' }) : null;
+  function renderCart() {
+    if (!cartApi) return;
+    const lines = cartApi.lines(); const count = lines.reduce((a, l) => a + l.qty, 0); const total = lines.reduce((a, l) => a + l.total, 0);
+    cartBox.replaceChildren(
+      h('div', { class: 'sc-head' }, h('b', {}, lines.length ? 'In this sale: ' + count + ' item' + (count === 1 ? '' : 's') : 'Nothing scanned yet'), h('b', {}, money(total))),
+      ...lines.map((l, i) => h('div', { class: 'sc-row' + (l.hot ? ' new' : '') }, h('span', { class: 'nm' }, l.name),
+        h('div', { class: 'sc-q' }, h('button', { onclick: () => { cartApi.adjust(i, -1); renderCart(); } }, '−'), h('span', {}, String(l.qty)), h('button', { onclick: () => { cartApi.adjust(i, 1); renderCart(); } }, '+')),
+        h('span', { class: 'amt' }, money(l.total)), h('button', { class: 'rm', 'aria-label': 'Remove ' + l.name, onclick: () => { cartApi.remove(i); renderCart(); } }, '×'))));
+    const hot = cartBox.querySelector('.new'); if (hot) hot.scrollIntoView({ block: 'nearest' });
+  }
   const box = h('div', { class: 'scan-overlay' },
-    h('div', { class: 'scan-card' }, native ? holder : video, native ? null : h('div', { class: 'scan-line' }), status,
-      newBox, h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
-      h('div', { class: 'scan-row' }, torchBtn, undo ? h('button', { class: 'btn ghost', onclick: () => { status.textContent = undo(); unknown = ''; if (newBox) newBox.hidden = true; } }, 'Undo last') : null, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
+    h('div', { class: 'scan-card' }, h('div', { class: 'scan-top' }, h('b', {}, 'Scanner'), h('button', { class: 'scan-x', 'aria-label': 'Close scanner', onclick: close }, 'Close ×')), native ? holder : video, native ? null : h('div', { class: 'scan-line' }), status,
+      cartBox, newBox, h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
+      h('div', { class: 'scan-row' }, torchBtn, undo ? h('button', { class: 'btn ghost', onclick: () => { status.textContent = undo(); unknown = ''; if (newBox) newBox.hidden = true; renderCart(); } }, 'Undo last') : null, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
   document.body.append(box);
+  renderCart();
 
   function handle(code, camera = false) {
     const now = Date.now();
@@ -73,6 +86,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     if (msg) status.textContent = msg;
     if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50);
       if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { nName.value = f.name; nHead.textContent = 'New barcode ' + code + ': name found online, check it'; } }); } }
+    renderCart();
     if (!continuous) close();
   }
   function close() {

@@ -245,7 +245,7 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast }) }, t('Scan'))),
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan'))),
     h('div', { class: 'sell-grid' }, results, cartBox), bar);
   showResults(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
@@ -285,5 +285,5 @@ export function showReceipt(sale, balance) {
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => doPrint(sale, balance) }, t('Print')),
       h('a', { class: 'btn ghost', href: wa, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
-      h('button', { class: 'btn big-btn', onclick: () => { close(); const q = document.getElementById('q'); q && q.focus(); } }, t('New sale')))));
+      h('button', { class: 'btn big-btn', onclick: () => { close(); const q = document.getElementById('q'); if (q && matchMedia('(pointer:fine)').matches) q.focus(); } }, t('New sale')))));
 }
