@@ -2,6 +2,13 @@
 import { h, beep, toast } from './util.js';
 
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
+// EAN/UPC numbers end in a check digit. A misread (upside-down, blurry, half a code) almost never passes it.
+export function validGtin(code) {
+  if (!/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length)) return true; // not a retail number: nothing to check
+  const d = code.split('').map(Number); const check = d.pop(); let sum = 0;
+  d.reverse().forEach((v, i) => { sum += v * (i % 2 === 0 ? 3 : 1); });
+  return (10 - (sum % 10)) % 10 === check;
+}
 let zxLoad;
 function loadZxing() {
   if (window.ZXing) return Promise.resolve();
@@ -14,7 +21,7 @@ function loadZxing() {
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
 export function openScanner({ continuous = false, onCode, search, pick, create, lookup, undo }) {
-  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true;
+  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true, streak = { code: '', n: 0, t: 0 };
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
   let native = !!(window.AndroidBridge && typeof AndroidBridge.scanStart === 'function');
@@ -49,9 +56,15 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
       h('div', { class: 'scan-row' }, torchBtn, undo ? h('button', { class: 'btn ghost', onclick: () => { status.textContent = undo(); unknown = ''; if (newBox) newBox.hidden = true; } }, 'Undo last') : null, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
   document.body.append(box);
 
-  function handle(code) {
+  function handle(code, camera = false) {
     const now = Date.now();
     const ae = document.activeElement; if (ae && ae.tagName === 'INPUT' && ae !== typed && box.contains(ae)) return; // typing a name or price: ignore the camera
+    // camera reads must repeat: 2 identical reads for a valid EAN/UPC number, 4 if the check digit is wrong (own labels still work, one-off misreads do not)
+    if (camera) {
+      streak = streak.code === code && now - streak.t < 1200 ? { code, n: streak.n + 1, t: now } : { code, n: 1, t: now };
+      if (streak.n < (validGtin(code) ? 2 : 4)) return;
+      streak = { code: '', n: 0, t: 0 };
+    }
     // the same code is counted again only after the camera has looked away from it (use the + button for more of the same)
     if (code === last && (!clear || now - lastAt < 1200)) return;
     last = code; lastAt = now; clear = false; beep();
@@ -72,7 +85,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
   // The app's own camera (ML Kit): fast, with real autofocus. The page only says where the picture goes.
   function startNative() {
     const rect = () => { const r = holder.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-    window.onNativeScan = (code) => { if (stopped) return; if (code) handle(String(code)); else clear = true; };
+    window.onNativeScan = (code) => { if (stopped) return; if (code) handle(String(code), true); else clear = true; };
     window.onNativeScanError = () => { if (!stopped) fallbackWeb(); };
     torchBtn.hidden = false;
     setTimeout(() => {
@@ -108,7 +121,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
       try { det = new window.BarcodeDetector({ formats: FORMATS }); } catch { det = new window.BarcodeDetector(); }
       const tick = async () => {
         if (stopped) return;
-        try { const r = await det.detect(video); if (r.length) handle(r[0].rawValue); else clear = true; } catch { /* frame not ready */ }
+        try { const r = await det.detect(video); if (r.length) handle(r[0].rawValue, true); else clear = true; } catch { /* frame not ready */ }
         raf = setTimeout(tick, 120);
       };
       tick();
@@ -128,7 +141,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
             try {
               const lum = new Z.RGBLuminanceSource(toGray(cx.getImageData(0, 0, w, hgt)), w, hgt);
               const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(lum));
-              handle(reader.decode(bmp).getText());
+              handle(reader.decode(bmp).getText(), true);
             } catch { clear = true; /* nothing readable this frame */ }
           }
           raf = setTimeout(tick, 160);
