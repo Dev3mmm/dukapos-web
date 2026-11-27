@@ -207,20 +207,43 @@ export async function stats(from, to) {
   const pays = await db.range('payments', 'ts', from, to - 1);
   const exps = (await db.range('expenses', 'ts', from, to - 1)).filter((e) => !e.deleted);
   const moves = await db.range('stockMoves', 'ts', from, to - 1);
-  const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0 }, expenses: 0, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
+  const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0 }, expenses: 0, expByCat: {}, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
   for (const s of sales) {
     r.sales += s.total; r.cash += s.pay.cash; r.mpesa += s.pay.mpesa; r.card += s.pay.card; r.credit += s.pay.credit;
     for (const i of s.items) { r.cogs += i.cost * i.qty; r.items += i.qty; const t = (r.top[i.name] ||= { qty: 0, amt: 0 }); t.qty += i.qty; t.amt += i.qty * i.price; }
     const c = (r.cashier[s.cashier] ||= { count: 0, amt: 0 }); c.count++; c.amt += s.total;
   }
   for (const p of pays) r.collected[p.mode] = (r.collected[p.mode] || 0) + p.amount;
-  for (const e of exps) r.expenses += e.amount;
+  for (const e of exps) { r.expenses += e.amount; const k = e.category || 'Other'; r.expByCat[k] = (r.expByCat[k] || 0) + e.amount; }
   for (const m of moves) if (m.type === 'receive') r.stockBought += m.qty * m.cost;
   r.moneyIn = r.cash + r.mpesa + r.card + r.collected.cash + r.collected.mpesa + r.collected.card;
   r.moneyOut = r.expenses + r.stockBought;
   r.profit = r.sales - r.cogs - r.expenses;
   r.net = r.moneyIn - r.moneyOut;
   return r;
+}
+// Sales and gross profit per hour (one day), per day (up to 40 days) or per month (a year), for the dashboard charts.
+export async function series(from, to) {
+  const span = to - from; const day = 86400000;
+  const sales = (await db.range('sales', 'ts', from, to - 1)).filter((s) => !s.voided);
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  let n, idx, labels;
+  if (span <= day * 1.01) { n = (Date.now() >= from && Date.now() < to) ? new Date().getHours() + 1 : 24; idx = (ts) => new Date(ts).getHours(); labels = Array.from({ length: n }, (_, i) => String(i).padStart(2, '0')); }
+  else if (span <= day * 40) {
+    n = Math.max(1, Math.round(span / day)); idx = (ts) => Math.min(n - 1, Math.floor((ts - from) / day));
+    labels = Array.from({ length: n }, (_, i) => { const d = new Date(from + i * day); return n <= 8 ? WD[d.getDay()] + ' ' + d.getDate() : String(d.getDate()); });
+  } else {
+    const a = new Date(from), z = new Date(to - 1); n = (z.getFullYear() - a.getFullYear()) * 12 + z.getMonth() - a.getMonth() + 1;
+    idx = (ts) => { const d = new Date(ts); return (d.getFullYear() - a.getFullYear()) * 12 + d.getMonth() - a.getMonth(); };
+    labels = Array.from({ length: n }, (_, i) => MON[(a.getMonth() + i) % 12]);
+  }
+  const out = { labels, sales: new Array(n).fill(0), profit: new Array(n).fill(0) };
+  for (const s of sales) {
+    const i = idx(s.ts); if (i < 0 || i >= n) continue; const f = s.sub ? s.total / s.sub : 1;
+    out.sales[i] += s.total; out.profit[i] += s.items.reduce((a, it) => a + (it.price - (it.cost || 0)) * it.qty * f, 0);
+  }
+  return out;
 }
 export function periods() {
   const t = startOfDay(); const d = new Date();

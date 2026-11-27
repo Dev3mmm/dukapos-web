@@ -13,15 +13,21 @@ function loadZxing() {
 }
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
-export function openScanner({ continuous = false, onCode }) {
-  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false;
+export function openScanner({ continuous = false, onCode, search, pick }) {
+  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '';
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
   const torchBtn = h('button', { class: 'btn ghost', hidden: true, onclick: async () => { torchOn = !torchOn; try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { /* no torch */ } } }, 'Light');
   const typed = h('input', { class: 'scan-type', inputmode: 'numeric', placeholder: 'or type the barcode / last digits', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { handle(e.target.value.trim()); e.target.value = ''; } } });
+  const res = h('div', { class: 'scan-res' });
+  const find = search ? h('input', { class: 'scan-type', placeholder: 'Not found? Type the product name and tap it', oninput: (e) => {
+    const q = e.target.value.trim(); res.replaceChildren();
+    if (q.length < 2) return;
+    search(q).slice(0, 6).forEach((p) => res.append(h('button', { class: 'scan-hit', onclick: () => { const m = pick(p, unknown); unknown = ''; status.textContent = m || 'Added ' + p.name; find.value = ''; res.replaceChildren(); beep(); } }, h('b', {}, p.name), h('small', {}, p.barcode ? p.barcode : 'no barcode saved'))));
+  } }) : null;
   const box = h('div', { class: 'scan-overlay' },
     h('div', { class: 'scan-card' }, video, h('div', { class: 'scan-line' }), status,
-      h('div', { class: 'scan-row' }, typed),
+      h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
       h('div', { class: 'scan-row' }, torchBtn, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
   document.body.append(box);
 
@@ -29,8 +35,10 @@ export function openScanner({ continuous = false, onCode }) {
     const now = Date.now();
     if (code === last && now - lastAt < 1800) return;
     last = code; lastAt = now; beep();
-    const msg = onCode(code);
+    const r = onCode(code); const msg = r && r.msg !== undefined ? r.msg : r;
+    unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
+    if (r && r.unknown && find) find.focus();
     if (!continuous) close();
   }
   function close() {

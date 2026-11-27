@@ -37,10 +37,16 @@ export function render() {
   const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : addProduct(p)) },
     h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left')));
 
+  // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
+  const pickFound = (p, code) => {
+    addProduct(p);
+    if (code && !p.barcode) { p.barcode = code; C.saveProduct(p).catch(() => { p.barcode = ''; }); return 'Added ' + p.name + '. Barcode saved, it scans next time.'; }
+    return 'Added ' + p.name + (code ? ' (it already has a different barcode saved)' : '');
+  };
   const fromCode = (code) => {
     const hit = C.findProducts(code, 5);
     if (hit.length === 1) { addProduct(hit[0]); return 'Added ' + hit[0].name; }
-    if (!hit.length) return 'Unknown barcode ' + code + '. Add it in Stock.';
+    if (!hit.length) return { msg: 'Not in the system: ' + code + '. Type the product name below and tap it, or add it in Stock.', unknown: true };
     search.value = code; showResults(); return hit.length + ' matches, choose from the list';
   };
   search.addEventListener('input', showResults);
@@ -184,7 +190,7 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode }) }, t('Scan'))),
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound }) }, t('Scan'))),
     h('div', { class: 'sell-grid' }, results, cartBox), bar);
   showResults(); drawCart();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
