@@ -97,12 +97,14 @@ export function render() {
     const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' });
     const cname = inp({ placeholder: 'Name (optional)' });
     const rcpt = inp({ type: 'checkbox', checked: true }); const offers = inp({ type: 'checkbox' });
-    const promise = inp({ type: 'date', value: isoDate(Date.now() + 7 * 86400000) });
+    const promise = inp({ type: 'date', value: '' });
+    const later = inp({ type: 'checkbox' });
     const info = h('div', { class: 'payinfo' });
     const mp = h('div', { class: 'mpesa-pick' });
-    const credRow = h('div', { class: 'credrow', hidden: true }, field('Customer will pay by', promise));
+    const credRow = h('div', { class: 'credrow', hidden: true }, field('Date they will pay (optional)', promise, 'Leave empty and the system texts them every ' + (num(C.S.shop.credGap) || 2) + ' days until they pay.'));
     const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), credit: num(f.credit.value) });
     const refresh = () => {
+      if (later.checked) { const p0 = vals(); f.credit.value = Math.max(0, tot.total - p0.cash - p0.mpesa - p0.card) || ''; f.credit.readOnly = true; } else f.credit.readOnly = false;
       const v = vals(); const left = tot.total - v.cash - v.mpesa - v.card - v.credit;
       const change = v.cash > 0 && num(tender.value) > v.cash ? num(tender.value) - v.cash : 0;
       info.replaceChildren(h('b', { class: Math.abs(left) < 0.5 ? 'ok' : 'bad' }, Math.abs(left) < 0.5 ? 'Ready' : (left > 0 ? 'Still to allocate ' : 'Over by ') + money(Math.abs(left))), change ? h('span', {}, ' · Change ' + money(change)) : null);
@@ -110,6 +112,10 @@ export function render() {
     };
     const all = (m) => { Object.keys(f).forEach((k) => (f[k].value = k === m ? tot.total : '')); refresh(); };
     Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh);
+    later.addEventListener('change', () => {
+      if (later.checked) { f.cash.value = ''; f.mpesa.value = ''; f.card.value = ''; phone.focus(); } else { f.credit.value = ''; f.cash.value = tot.total; }
+      refresh();
+    });
     const un = await C.unmatchedMpesa();
     const matching = un.filter((m) => Math.abs(m.amount - tot.total) < 0.5 || (num(f.mpesa.value) && m.amount === num(f.mpesa.value)));
     if (un.length) mp.append(h('small', {}, 'M-Pesa received lately (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { all('mpesa'); f.mpesa.value = Math.min(m.amount, tot.total); f.cash.value = tot.total - num(f.mpesa.value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, m.name.split(' ')[0] + ' ' + money(m.amount))));
@@ -168,7 +174,7 @@ export function render() {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
         const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: v, customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
-        if (v.credit > 0 && cust) await C.setPromise(cust.id, new Date(promise.value + 'T09:00:00').getTime());
+        if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
         cart = []; discount = 0; close(); drawCart(); search.value = ''; showResults();
@@ -178,6 +184,7 @@ export function render() {
     };
     const go = h('button', { class: 'btn big-btn', onclick: (e) => doSale(e.target) }, t('Complete sale'));
     const close = modal('Pay ' + money(tot.total), h('div', { class: 'pay' },
+      h('label', { class: 'chk later' }, later, h('span', {}, 'Customer is taking the goods on credit, or did not pay in full')),
       h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'credit'].map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + (m === 'mpesa' ? 'M-Pesa' : m)))),
       h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), field(t('Card'), f.card), field(t('Credit (pay later)'), f.credit)),
       tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,

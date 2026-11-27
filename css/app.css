@@ -152,3 +152,5 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 
 .scan-row.col{flex-direction:column;align-items:stretch}.scan-res{display:flex;flex-direction:column;gap:4px;max-height:34vh;overflow:auto;margin-top:6px}
 .scan-hit{display:flex;justify-content:space-between;gap:.6em;text-align:left;background:#1d2a24;color:#fff;border:1px solid #2f4a3d;border-radius:10px;padding:.55em .7em;cursor:pointer}.scan-hit small{color:#9fb8aa}
+
+.chk.later{background:#fff8e6;border:1px solid #f0d99a;border-radius:10px;padding:.55em .7em;font-weight:600;margin:0 0 .5em}

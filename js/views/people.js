@@ -24,13 +24,17 @@ async function creditPanel() {
         h('button', { class: 'btn sm', onclick: async () => { await C.creditPayment(d.id, m.amount, 'mpesa', m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); toast('Payment recorded'); box.parentNode.parentNode.refresh(); } }, 'Yes'),
         h('button', { class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'No')))),
     h('div', { class: 'statline' }, h('span', {}, ds.length + ' owing'), h('b', {}, 'Total owed ' + money(total))),
-    ds.length ? ds.map((d) => h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + (d.promise ? ' · will pay ' + dateStr(d.promise) : ' · no date set'))),
-      h('div', { class: 'pnum' }, h('b', { class: d.promise && d.promise < Date.now() ? 'bad' : '' }, money(d.balance))),
+    ds.length ? ds.map((d) => { const sch = C.creditSchedule(d); return h('div', { class: 'prow' },
+      h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + ' · ' + sch.text)),
+      h('div', { class: 'pnum' }, h('b', { class: sch.overdue ? 'bad' : '' }, money(d.balance))),
       h('div', { class: 'pact' },
         h('button', { class: 'btn sm', onclick: () => payModal(d, box) }, t('Got paid')),
         h('button', { class: 'btn sm ghost', onclick: () => dateModal(d, box) }, t('Date')),
-        h('button', { class: 'btn sm ghost', onclick: async () => { await C.queueSms(d.phone, 'Hello' + (d.name ? ' ' + d.name.split(' ')[0] : '') + ', this is ' + C.S.shop.name + '. Your balance is ' + money(d.balance) + '. Kindly pay by M-Pesa. Thank you.', 'credit', { customerId: d.id }); C.flushOutbox(); toast('Reminder queued'); } }, t('Remind'))))) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
+        h('button', { class: 'btn sm ghost', onclick: async () => { await C.sendCreditReminder(d); C.flushOutbox(); toast('Reminder queued'); box.parentNode.parentNode.refresh(); } }, t('Remind')),
+        h('button', { class: 'btn sm ghost' + (d.remindersOff ? '' : ' danger'), onclick: async () => {
+          if (d.remindersOff && d.stoppedBy === 'customer' && !(await confirmBox('This customer replied STOP. Start texting them again?', 'Start again'))) return;
+          await C.setRemindersOff(d.id, !d.remindersOff, 'owner'); box.parentNode.parentNode.refresh();
+        } }, d.remindersOff ? 'Resume texts' : 'Stop texts'))); }) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
   return box;
 }
 function payModal(d, box) {
@@ -39,8 +43,11 @@ function payModal(d, box) {
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const left = await C.creditPayment(d.id, amt.value, mode.value, ref.value.toUpperCase()); close(); toast(left > 0.5 ? 'Balance now ' + money(left) : 'Fully paid'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
 }
 function dateModal(d, box) {
-  const dt = inp({ type: 'date', value: d.promise ? isoDate(d.promise) : isoDate(Date.now() + 3 * 86400000) });
-  const close = modal('When will they pay?', h('div', {}, dt, h('p', {}, 'They get an SMS on this day, then every 3 days until paid.'), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.setPromise(d.id, new Date(dt.value + 'T09:00:00').getTime()); close(); box.parentNode.parentNode.refresh(); } }, t('Save')))));
+  const gap = Number(C.S.shop.credGap) || 2;
+  const dt = inp({ type: 'date', value: d.promise ? isoDate(d.promise) : '' });
+  const save = async (ts) => { await C.setPromise(d.id, ts); close(); box.parentNode.parentNode.refresh(); };
+  const close = modal('When will they pay?', h('div', {}, dt, h('p', {}, 'With a date they get a text that day. With no date they get a text every ' + gap + ' days. Either way it repeats until they pay or you stop it.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => save(null) }, 'No date'), h('button', { class: 'btn', onclick: () => (dt.value ? save(new Date(dt.value + 'T09:00:00').getTime()) : save(null)) }, 'Save'))));
 }
 
 async function customersPanel() {

@@ -17,6 +17,8 @@ export async function boot() {
     cashierPin: await db.getSetting('cashierPin', ''),
     device: await db.getSetting('device', null),
     lowDefault: await db.getSetting('lowDefault', 5),
+    credGap: await db.getSetting('credGap', 2),
+    payInfo: await db.getSetting('payInfo', ''),
     kraPin: await db.getSetting('kraPin', ''),
     vatOn: await db.getSetting('vatOn', false),
     lang: await db.getSetting('lang', 'en'),
@@ -169,6 +171,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, credit: pay.credit || 0 },
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
   };
+  const owedBefore = cust ? await customerBalance(cust.id) : 0;
   await db.atomic(['sales', 'products', 'stockMoves', 'settings'], (h, stamp) => {
     h.sales.put(stamp(sale));
     h.settings.put({ key: 'seq', value: seq });
@@ -179,6 +182,10 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
       h.stockMoves.put(stamp({ pid: p.id, ts: sale.ts, qty: -i.qty, type: 'sale', cost: p.cost, ref: no }));
     }
   });
+  if (pay.credit > 0 && cust) {
+    const rec = await db.get('customers', cust.id);
+    if (owedBefore <= 0.5 || !rec.creditAt) { rec.creditAt = sale.ts; rec.lastNag = 0; rec.nagCount = 0; rec.promise = null; if (rec.stoppedBy !== 'customer') { rec.remindersOff = false; rec.stoppedBy = ''; } await db.put('customers', rec); }
+  }
   await loadProducts();
   const low = items.map((i) => state.byId.get(i.pid)).filter((p) => p && p.stock <= p.minStock);
   return { sale, low, customer: cust };
@@ -325,19 +332,40 @@ export async function smsResult(id, ok, err) {
 export async function markOutbox(id, status) { const m = await db.get('outbox', id); m.status = status; await db.put('outbox', m); }
 export async function retryOutbox(id) { return markOutbox(id, 'queued'); }
 
-// ---------- credit reminders (called on open and every 30 min) ----------
+// ---------- credit reminders (checked when the app opens and every 30 min) ----------
+// With a date: first text on that day. Without one: first text a gap (default 2 days) after the sale. Then one text every gap until paid or stopped.
+const gapMs = () => (num(state.shop.credGap) || 2) * 86400000;
+export function creditSchedule(c) {
+  const gapD = num(state.shop.credGap) || 2; const gap = gapMs(); const now = Date.now();
+  const overdue = !!(c.promise && c.promise < now);
+  if (c.remindersOff) return { text: c.stoppedBy === 'customer' ? 'texts stopped (customer replied STOP)' : 'texts stopped', overdue, next: 0 };
+  const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || now) + gap;
+  const next = Math.max(first, c.lastNag ? c.lastNag + gap : 0);
+  const base = c.promise ? 'will pay ' + dateStr(c.promise) : 'no date, texting every ' + gapD + ' day' + (gapD > 1 ? 's' : '');
+  return { text: base + ' · next text ' + (next <= now ? 'today' : dateStr(next)), overdue, next };
+}
+export function creditText(c, balance) {
+  const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
+  const due = c.promise ? ' It was due on ' + dateStr(c.promise) + '.' : '';
+  const how = state.shop.payInfo ? ' Please pay ' + state.shop.payInfo + '.' : ' Please pay by M-Pesa or visit us.';
+  return 'Hello' + nm + ', this is ' + state.shop.name + '. You owe ' + ksh(balance) + ' for goods bought on credit.' + due + how + ' Reply STOP to stop these reminders.';
+}
+export async function sendCreditReminder(c) {
+  const bal = c.balance !== undefined ? c.balance : await customerBalance(c.id);
+  await queueSms(c.phone, creditText(c, bal), 'credit', { customerId: c.id });
+  const rec = await db.get('customers', c.id); rec.lastNag = Date.now(); rec.nagCount = (rec.nagCount || 0) + 1; await db.put('customers', rec);
+}
+export async function setRemindersOff(cid, off, by = 'owner') {
+  const c = await db.get('customers', cid); c.remindersOff = !!off; c.stoppedBy = off ? by : ''; await db.put('customers', c);
+}
 export async function creditReminders() {
-  const ds = await debtors(); let n = 0; const now = Date.now();
+  const ds = await debtors(); let n = 0; const now = Date.now(); const gap = gapMs();
   for (const c of ds) {
-    if (!c.promise || c.optOutCredit) continue;
-    const dayReached = startOfDay(now) >= startOfDay(c.promise);
-    const nags = c.nagCount || 0;
-    if (!dayReached || nags >= 6) continue;
-    if (nags > 0 && now - (c.lastNag || 0) < 3 * 86400000) continue;
-    const text = 'Hello' + (c.name ? ' ' + c.name.split(' ')[0] : '') + ', this is ' + state.shop.name + '. Your balance of ' + ksh(c.balance) + ' is due. Pay by M-Pesa and reply with the code, or visit us. Thank you.';
-    await queueSms(c.phone, text, 'credit', { customerId: c.id });
-    const rec = await db.get('customers', c.id); rec.lastNag = now; rec.nagCount = (rec.nagCount || 0) + 1; await db.put('customers', rec);
-    n++;
+    if (c.remindersOff || c.optOutCredit) continue;
+    const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || now) + gap;
+    if (now < first || (c.nagCount || 0) >= 20) continue;
+    if (c.lastNag && now - c.lastNag < gap - 3600000) continue;
+    await sendCreditReminder(c); n++;
   }
   return n;
 }
@@ -384,7 +412,7 @@ export async function sendCampaign(list, text) {
 export async function handleInboundSms(phone, text) {
   if (!/^\s*stop\b/i.test(text)) return false;
   const c = await customerByPhone(phone); if (!c) return false;
-  c.optOut = true; c.offers = false; await db.put('customers', c); return true;
+  c.optOut = true; c.offers = false; c.remindersOff = true; c.stoppedBy = 'customer'; await db.put('customers', c); return true;
 }
 
 // ---------- M-Pesa SMS feed ----------
