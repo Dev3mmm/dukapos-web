@@ -97,8 +97,8 @@ export async function render() {
   }
   root.append(
     h('div', { class: 'alertrow' },
-      h('div', { class: 'alert' + (C.lowStock().length ? ' warn' : '') }, h('b', {}, String(C.lowStock().length)), ' low or out of stock'),
-      h('div', { class: 'alert' + (owed ? ' warn' : '') }, h('b', {}, money(owed)), ' owed by customers')),
+      h('button', { class: 'alert' + (C.lowStock().length ? ' warn' : ''), onclick: () => { window.__stockFilter = 'low'; document.querySelector('.nav button[data-k="stock"]').click(); } }, h('b', {}, String(C.lowStock().length)), ' low or out of stock', h('span', { class: 'go' }, ' See them →')),
+      h('button', { class: 'alert' + (owed ? ' warn' : ''), onclick: () => document.querySelector('.nav button[data-k="people"]').click() }, h('b', {}, money(owed)), ' owed by customers', h('span', { class: 'go' }, ' Open the credit book →'))),
     pills, detail);
   await draw();
   return root;

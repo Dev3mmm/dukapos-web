@@ -123,7 +123,14 @@ export function render() {
     const later = inp({ type: 'checkbox' });
     const info = h('div', { class: 'payinfo' });
     const mp = h('div', { class: 'mpesa-pick' });
-    const credRow = h('div', { class: 'credrow', hidden: true }, field('Date they will pay (optional)', promise, 'Leave empty and the system texts them every ' + (num(C.S.shop.credGap) || 2) + ' days until they pay.'));
+    const gapD = num(C.S.shop.credGap) || 2;
+    const dateNote = h('small', {}, 'No date: the system texts them every ' + gapD + ' days until they pay.');
+    const dChips = h('div', { class: 'quick' }, [['No date', null], ['Tomorrow', 1], ['In 3 days', 3], ['In 1 week', 7], ['In 2 weeks', 14]].map(([l, n], i) => h('button', { type: 'button', class: 'chip' + (i === 0 ? ' on' : ''), onclick: (e) => {
+      promise.value = n === null ? '' : isoDate(Date.now() + n * 86400000); dChips.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === e.target)); dateText();
+    } }, l)));
+    const dateText = () => { dateNote.textContent = promise.value ? 'They promise to pay on ' + dateStr(new Date(promise.value + 'T09:00:00').getTime()) + '. The first text goes out that day, then every ' + gapD + ' days until they pay.' : 'No date: the system texts them every ' + gapD + ' days until they pay.'; };
+    promise.addEventListener('input', () => { dChips.querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); dateText(); });
+    const credRow = h('div', { class: 'credrow', hidden: true }, h('b', {}, 'When will they pay?'), dChips, field('Or pick a date', promise), dateNote);
     const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), credit: num(f.credit.value) });
     let autoLater = false;
     const refresh = () => {

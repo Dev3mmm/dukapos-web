@@ -170,3 +170,8 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 .retrow{display:flex;justify-content:space-between;align-items:center;gap:.6em;padding:.25em 0;border-top:1px dashed #ecd9a8}.retrow:first-of-type{border-top:0}
 
 .scan-native{width:100%;aspect-ratio:16/10;border-radius:10px;background:#000}
+
+button.alert{font:inherit;color:inherit;text-align:left;cursor:pointer}.alert .go{color:var(--blue);font-size:.85em;white-space:nowrap}
+.trow2{display:flex;justify-content:space-between;align-items:center;gap:.6em;padding:.35em 0;border-top:1px dashed var(--line)}.trow2 small{color:var(--mut)}
+.scan-hit.light{background:#fff;color:var(--ink);border-color:var(--line);width:100%}.scan-hit.light small{color:var(--mut)}
+.credrow b{display:block;margin:.3em 0 .2em}

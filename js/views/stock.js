@@ -4,12 +4,14 @@ import * as db from '../db.js';
 import { h, money, num, toast, csvParse, csvCell, download } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 import { openScanner } from '../scan.js';
-import { lookupBarcode } from '../lookup.js';
+import { lookupBarcode, searchByName } from '../lookup.js';
+import { openSuppliers, openReorder, supplierForm } from './suppliers.js';
 
 const UNITS = ['pcs', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
 let filter = 'all'; let page = 0; let q = '';
 
 export function render() {
+  if (window.__stockFilter) { filter = window.__stockFilter; window.__stockFilter = ''; page = 0; }
   const root = h('div', { class: 'stockv' });
   const list = h('div', { class: 'plist' });
   const search = inp({ class: 'search', placeholder: 'Search products', value: q, oninput: (e) => { q = e.target.value; page = 0; draw(); } });
@@ -65,8 +67,20 @@ export function render() {
       stock: inp({ type: 'number', inputmode: 'decimal', value: p.id ? p.stock : '', disabled: !!p.id }),
       minStock: inp({ type: 'number', inputmode: 'decimal', value: p.minStock === undefined ? '' : p.minStock }),
       vat: sel(Object.entries(C.VAT_NAMES), p.vat || 'B'),
+      supplier: sel([['', 'No supplier']].concat(C.S.suppliers.map((x) => [x.id, x.name])), p.supplierId || ''),
+      reorder: inp({ type: 'number', inputmode: 'decimal', value: p.reorderQty || '', placeholder: 'e.g. 24' }),
     };
     const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
+    const sugg = h('div', { class: 'bcnote', hidden: true });
+    let sTimer;
+    f.name.addEventListener('input', () => {
+      clearTimeout(sTimer); sugg.hidden = true; sugg.replaceChildren();
+      if (p.id || f.barcode.value.trim()) return;
+      sTimer = setTimeout(async () => {
+        const list = await searchByName(f.name.value); if (!list.length || p.id || f.barcode.value.trim()) return;
+        sugg.hidden = false; sugg.append(h('b', {}, 'Is it one of these?'), ...list.slice(0, 5).map((r) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { f.name.value = r.name; f.barcode.value = r.code; if (r.category && !f.category.value) f.category.value = r.category; sugg.hidden = true; checkCode(); } }, h('b', {}, r.name), h('small', {}, r.code))), h('small', {}, 'Suggested by Open Food Facts. Tap one to fill the name and barcode, or keep typing your own.'));
+      }, 600);
+    });
     const note = h('div', { class: 'bcnote', hidden: true });
     const checkCode = async () => {
       const code = f.barcode.value.trim(); note.hidden = true; note.replaceChildren();
@@ -90,16 +104,17 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
         if (!p.id) p.stock = f.stock.value;
         await C.saveProduct(p); close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
+      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
+      h('div', { class: 'grid2' }, field('Supplier', h('div', { class: 'inrow' }, f.supplier, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { f.supplier.append(h('option', { value: sv.id }, sv.name)); f.supplier.value = sv.id; }) }, '+ New'))), field('Order this many', f.reorder, 'Used when you text the supplier')),
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
         p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
@@ -144,6 +159,8 @@ export function render() {
     h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null),
     h('div', { class: 'toolbar wrap' }, chips,
       h('button', { class: 'btn ghost sm', onclick: scanReceive }, t('Scan to receive')),
+      h('button', { class: 'btn ghost sm', onclick: () => openReorder() }, 'Reorder' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : '')),
+      h('button', { class: 'btn ghost sm', onclick: () => openSuppliers(() => draw()) }, 'Suppliers'),
       C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: stockTake }, t('Stock take')) : null,
       C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: importCsv }, t('Import CSV')) : null,
       h('button', { class: 'btn ghost sm', onclick: exportCsv }, t('Export'))),

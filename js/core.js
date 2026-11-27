@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr } from './util.js';
 import { setLang } from './i18n.js';
 
-const state = { products: [], byId: new Map(), role: null, shop: {} };
+const state = { products: [], byId: new Map(), role: null, shop: {}, suppliers: [] };
 export const S = state;
 
 export async function boot() {
@@ -32,6 +32,7 @@ export async function boot() {
     await db.setSetting('device', state.shop.device);
   }
   await loadProducts();
+  await loadSuppliers();
 }
 export async function saveShop(patch) {
   for (const [k, v] of Object.entries(patch)) { state.shop[k] = v; await db.setSetting(k === 'name' ? 'shopName' : k === 'phone' ? 'shopPhone' : k, v); }
@@ -59,6 +60,8 @@ export async function saveProduct(p) {
   if (!p.name) throw new Error('Name needed');
   p.barcode = String(p.barcode || '').trim();
   p.vat = p.vat || 'B';
+  p.supplierId = p.supplierId || '';
+  p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
   p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
   if (p.barcode) {
@@ -96,6 +99,27 @@ export async function frequent(n = 12, days = 60) {
   for (const s of sales) for (const i of s.items) if (i.pid) q.set(i.pid, (q.get(i.pid) || 0) + i.qty);
   return [...q.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => state.byId.get(id)).filter(Boolean).slice(0, n);
 }
+// ---------- suppliers ----------
+export async function loadSuppliers() {
+  state.suppliers = (await db.all('suppliers')).filter((s) => !s.deleted).sort((a, b) => a.name.localeCompare(b.name));
+}
+export const supplierById = (id) => state.suppliers.find((s) => s.id === id);
+export async function saveSupplier(s) {
+  s.name = String(s.name || '').trim(); if (!s.name) throw new Error('Supplier name needed');
+  if (String(s.phone || '').trim()) { const n = normPhone(s.phone); if (!n) throw new Error('Phone number looks wrong'); s.phone = n; } else s.phone = '';
+  await db.put('suppliers', s); await loadSuppliers(); return s;
+}
+export async function deleteSupplier(id) {
+  const s = await db.get('suppliers', id); if (!s) return;
+  s.deleted = true; await db.put('suppliers', s);
+  for (const p of state.products) if (p.supplierId === id) { p.supplierId = ''; await db.put('products', p); }
+  await loadSuppliers(); await loadProducts();
+}
+export const orderText = (sup, lines) => 'Hello ' + sup.name.split(' ')[0] + ', this is ' + state.shop.name + '. Please supply: ' + lines.map((l) => l.name + ' x' + l.qty).join(', ') + '. Thank you.';
+export async function sendSupplierOrder(sup, lines) {
+  await queueSms(sup.phone, orderText(sup, lines), 'supplier', { supplierId: sup.id }); flushOutbox();
+}
+
 export const lowStock = () => state.products.filter((p) => p.stock <= p.minStock);
 
 export async function receiveStock(pid, qty, cost, note = '') {
@@ -384,15 +408,31 @@ export function creditSchedule(c) {
   const base = c.promise ? 'will pay ' + dateStr(c.promise) : 'no date, texting every ' + gapD + ' day' + (gapD > 1 ? 's' : '');
   return { text: base + ' · next text ' + (next <= now ? 'today' : dateStr(next)), overdue, next };
 }
-export function creditText(c, balance) {
+// Unpaid credit sales, oldest first. Repayments are applied to the oldest first.
+export async function creditLines(cid) {
+  const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0).sort((a, b) => a.ts - b.ts);
+  let repaid = (await db.byIndex('payments', 'customerId', cid)).reduce((a, p) => a + p.amount, 0);
+  const out = [];
+  for (const s of sales) {
+    let owed = s.pay.credit - (s.returns || []).filter((r) => r.mode === 'credit').reduce((a, r) => a + r.amount, 0);
+    if (owed <= 0) continue;
+    const take = Math.min(repaid, owed); repaid -= take; owed -= take;
+    if (owed > 0.5) out.push({ ts: s.ts, items: s.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name).join(', '), total: s.total, paid: s.total - s.pay.credit + take, owed });
+  }
+  return out;
+}
+export function creditText(c, balance, lines = []) {
   const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
-  const due = c.promise ? ' It was due on ' + dateStr(c.promise) + '.' : '';
+  const sh = (ts) => new Date(ts).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
+  const last = lines.slice(-3);
+  const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 3 ? ' and ' + (lines.length - 3) + ' earlier' : '') + '.' : '';
+  const due = c.promise ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
   const how = state.shop.payInfo ? ' Please pay ' + state.shop.payInfo + '.' : ' Please pay by M-Pesa or visit us.';
-  return 'Hello' + nm + ', this is ' + state.shop.name + '. You owe ' + ksh(balance) + ' for goods bought on credit.' + due + how + ' Reply STOP to stop these reminders.';
+  return 'Hello' + nm + ', this is ' + state.shop.name + '.' + detail + ' Total owed ' + ksh(balance) + '.' + due + how + ' Reply STOP to stop these reminders.';
 }
 export async function sendCreditReminder(c) {
   const bal = c.balance !== undefined ? c.balance : await customerBalance(c.id);
-  await queueSms(c.phone, creditText(c, bal), 'credit', { customerId: c.id });
+  await queueSms(c.phone, creditText(c, bal, await creditLines(c.id)), 'credit', { customerId: c.id });
   const rec = await db.get('customers', c.id); rec.lastNag = Date.now(); rec.nagCount = (rec.nagCount || 0) + 1; await db.put('customers', rec);
 }
 export async function setRemindersOff(cid, off, by = 'owner') {
