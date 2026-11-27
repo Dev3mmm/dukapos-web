@@ -43,10 +43,15 @@ export function render() {
     if (code && !p.barcode) { p.barcode = code; C.saveProduct(p).catch(() => { p.barcode = ''; }); return 'Added ' + p.name + '. Barcode saved, it scans next time.'; }
     return 'Added ' + p.name + (code ? ' (it already has a different barcode saved)' : '');
   };
+  const createFromScan = async ({ code, name, price, stock }) => {
+    const p = await C.saveProduct({ name, barcode: code, price, cost: 0, stock, unit: 'pcs' });
+    addProduct(p); showResults();
+    return 'Added ' + p.name + ' at ' + money(p.price) + '. Saved, it scans next time.';
+  };
   const fromCode = (code) => {
     const hit = C.findProducts(code, 5);
     if (hit.length === 1) { addProduct(hit[0]); return 'Added ' + hit[0].name; }
-    if (!hit.length) return { msg: 'Not in the system: ' + code + '. Type the product name below and tap it, or add it in Stock.', unknown: true };
+    if (!hit.length) return { msg: C.can('edit') ? 'Not in the system: ' + code + '. Fill in the name and price below, or pick an existing product.' : 'Not in the system: ' + code + '. Ask the owner to add it, or pick an existing product below.', unknown: true };
     search.value = code; showResults(); return hit.length + ' matches, choose from the list';
   };
   search.addEventListener('input', showResults);
@@ -205,7 +210,7 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound }) }, t('Scan'))),
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null }) }, t('Scan'))),
     h('div', { class: 'sell-grid' }, results, cartBox), bar);
   showResults(); drawCart();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);

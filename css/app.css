@@ -159,3 +159,5 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 .stkmsg.hint{color:#8a5a00}
 
 @media(max-width:560px){.subtabs{flex-wrap:wrap;overflow-x:visible;gap:0}.subtabs button{flex:1 1 auto;padding:.55em .55em;font-size:.93em;text-align:center}}
+
+.scan-card{max-height:94vh;overflow:auto}.scan-new{display:flex;flex-direction:column;gap:6px;background:#17251e;border:1px solid #2f4a3d;border-radius:12px;padding:.6em;margin:.4em 0}.scan-new b{color:#cfe9db;font-size:.9em}

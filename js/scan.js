@@ -13,7 +13,7 @@ function loadZxing() {
 }
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
-export function openScanner({ continuous = false, onCode, search, pick }) {
+export function openScanner({ continuous = false, onCode, search, pick, create }) {
   let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true;
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
@@ -25,21 +25,37 @@ export function openScanner({ continuous = false, onCode, search, pick }) {
     if (q.length < 2) return;
     search(q).slice(0, 6).forEach((p) => res.append(h('button', { class: 'scan-hit', onclick: () => { const m = pick(p, unknown); unknown = ''; status.textContent = m || 'Added ' + p.name; find.value = ''; res.replaceChildren(); beep(); } }, h('b', {}, p.name), h('small', {}, p.barcode ? p.barcode : 'no barcode saved'))));
   } }) : null;
+  // Barcode not in the system: name, price, optional stock, then Add item.
+  const nName = h('input', { class: 'scan-type', placeholder: 'Product name' });
+  const nPrice = h('input', { class: 'scan-type', type: 'number', inputmode: 'decimal', placeholder: 'Selling price (KSh)' });
+  const nStock = h('input', { class: 'scan-type', type: 'number', inputmode: 'decimal', placeholder: 'How many in stock? (optional)' });
+  const nHead = h('b', {}, 'New barcode');
+  const nBtn = h('button', { class: 'btn', onclick: async () => {
+    const price = parseFloat(nPrice.value);
+    if (!nName.value.trim()) return toast('Type the product name');
+    if (!(price > 0)) return toast('Type the selling price');
+    nBtn.disabled = true;
+    try { const m = await create({ code: unknown, name: nName.value.trim(), price, stock: parseFloat(nStock.value) || 0 }); status.textContent = m || 'Added'; newBox.hidden = true; nName.value = nPrice.value = nStock.value = ''; unknown = ''; beep(); }
+    catch (e) { toast(e.message); }
+    nBtn.disabled = false;
+  } }, 'Add item');
+  const newBox = create ? h('div', { class: 'scan-new', hidden: true }, nHead, nName, nPrice, nStock, nBtn) : null;
   const box = h('div', { class: 'scan-overlay' },
     h('div', { class: 'scan-card' }, video, h('div', { class: 'scan-line' }), status,
-      h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
+      newBox, h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
       h('div', { class: 'scan-row' }, torchBtn, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
   document.body.append(box);
 
   function handle(code) {
     const now = Date.now();
+    const ae = document.activeElement; if (ae && ae.tagName === 'INPUT' && ae !== typed && box.contains(ae)) return; // typing a name or price: ignore the camera
     // the same code is counted again only after the camera has looked away from it, or after 10 seconds
     if (code === last && ((!clear && now - lastAt < 10000) || now - lastAt < 1200)) return;
     last = code; lastAt = now; clear = false; beep();
     const r = onCode(code); const msg = r && r.msg !== undefined ? r.msg : r;
     unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
-    if (r && r.unknown && find) find.focus();
+    if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50); } }
     if (!continuous) close();
   }
   function close() {
