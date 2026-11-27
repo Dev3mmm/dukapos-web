@@ -125,17 +125,28 @@ export function render() {
     const mp = h('div', { class: 'mpesa-pick' });
     const credRow = h('div', { class: 'credrow', hidden: true }, field('Date they will pay (optional)', promise, 'Leave empty and the system texts them every ' + (num(C.S.shop.credGap) || 2) + ' days until they pay.'));
     const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), credit: num(f.credit.value) });
+    let autoLater = false;
     const refresh = () => {
+      // paid less than the total and the customer's phone is typed: the rest is saved as credit by itself
+      const pp = vals(); const shortBy = tot.total - pp.cash - pp.mpesa - pp.card; const hasPhone = !!normPhone(phone.value);
+      if (!later.checked && pp.credit === 0 && shortBy > 0.5 && hasPhone) { later.checked = true; autoLater = true; }
+      else if (later.checked && autoLater && (shortBy <= 0.5 || !hasPhone)) { later.checked = false; autoLater = false; f.credit.value = ''; }
       if (later.checked) { const p0 = vals(); f.credit.value = Math.max(0, tot.total - p0.cash - p0.mpesa - p0.card) || ''; f.credit.readOnly = true; } else f.credit.readOnly = false;
       const v = vals(); const left = tot.total - v.cash - v.mpesa - v.card - v.credit;
       const change = v.cash > 0 && num(tender.value) > v.cash ? num(tender.value) - v.cash : 0;
-      info.replaceChildren(h('b', { class: Math.abs(left) < 0.5 ? 'ok' : 'bad' }, Math.abs(left) < 0.5 ? 'Ready' : (left > 0 ? 'Still to allocate ' : 'Over by ') + money(Math.abs(left))), change ? h('span', {}, ' · Change ' + money(change)) : null);
+      const who = cname.value.trim() || showPhone(normPhone(phone.value)) || 'this customer';
+      const note = later.checked && v.credit > 0 ? h('b', { class: 'ok' }, money(v.credit) + ' will be saved as credit for ' + who + '. They get reminder texts until it is paid.')
+        : Math.abs(left) < 0.5 ? h('b', { class: 'ok' }, 'Ready')
+        : left > 0 ? h('b', { class: 'bad' }, 'Short by ' + money(left) + '. Type the customer phone below and the balance is saved as credit.')
+        : h('b', { class: 'bad' }, 'Over by ' + money(Math.abs(left)));
+      info.replaceChildren(note, change ? h('span', {}, ' · Change ' + money(change)) : null);
       credRow.hidden = !(v.credit > 0);
     };
     const all = (m) => { Object.keys(f).forEach((k) => (f[k].value = k === m ? tot.total : '')); refresh(); };
-    Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh);
+    Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh); phone.addEventListener('input', refresh); cname.addEventListener('input', refresh);
     later.addEventListener('change', () => {
-      if (later.checked) { f.cash.value = ''; f.mpesa.value = ''; f.card.value = ''; phone.focus(); } else { f.credit.value = ''; f.cash.value = tot.total; }
+      autoLater = false;
+      if (later.checked) { if (num(f.cash.value) >= tot.total) f.cash.value = ''; phone.focus(); } else { f.credit.value = ''; if (!num(f.cash.value) && !num(f.mpesa.value) && !num(f.card.value)) f.cash.value = tot.total; }
       refresh();
     });
     const un = await C.unmatchedMpesa();
