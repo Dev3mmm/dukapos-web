@@ -14,7 +14,7 @@ function loadZxing() {
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
 export function openScanner({ continuous = false, onCode, search, pick }) {
-  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '';
+  let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true;
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
   const torchBtn = h('button', { class: 'btn ghost', hidden: true, onclick: async () => { torchOn = !torchOn; try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { /* no torch */ } } }, 'Light');
@@ -33,8 +33,9 @@ export function openScanner({ continuous = false, onCode, search, pick }) {
 
   function handle(code) {
     const now = Date.now();
-    if (code === last && now - lastAt < 1800) return;
-    last = code; lastAt = now; beep();
+    // the same code is counted again only after the camera has looked away from it, or after 10 seconds
+    if (code === last && ((!clear && now - lastAt < 10000) || now - lastAt < 1200)) return;
+    last = code; lastAt = now; clear = false; beep();
     const r = onCode(code); const msg = r && r.msg !== undefined ? r.msg : r;
     unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
@@ -63,7 +64,7 @@ export function openScanner({ continuous = false, onCode, search, pick }) {
       try { det = new window.BarcodeDetector({ formats: FORMATS }); } catch { det = new window.BarcodeDetector(); }
       const tick = async () => {
         if (stopped) return;
-        try { const r = await det.detect(video); if (r.length) handle(r[0].rawValue); } catch { /* frame not ready */ }
+        try { const r = await det.detect(video); if (r.length) handle(r[0].rawValue); else clear = true; } catch { /* frame not ready */ }
         raf = setTimeout(tick, 120);
       };
       tick();
@@ -84,7 +85,7 @@ export function openScanner({ continuous = false, onCode, search, pick }) {
               const lum = new Z.RGBLuminanceSource(toGray(cx.getImageData(0, 0, w, hgt)), w, hgt);
               const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(lum));
               handle(reader.decode(bmp).getText());
-            } catch { /* nothing readable this frame */ }
+            } catch { clear = true; /* nothing readable this frame */ }
           }
           raf = setTimeout(tick, 160);
         };
