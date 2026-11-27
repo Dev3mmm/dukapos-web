@@ -124,10 +124,18 @@ export function render() {
     // --- M-Pesa STK push: the customer gets the PIN prompt on their own phone ---
     const stkMsg = h('div', { class: 'stkmsg' });
     const stkBtn = h('button', { class: 'btn', onclick: () => startStk() }, 'Ask customer to pay by M-Pesa (STK push)');
-    const stkBox = h('div', { class: 'stk', hidden: true }, stkBtn, stkMsg);
-    (async () => { if (await Sync.stkReady()) stkBox.hidden = false; })();
+    const openSettings = h('button', { class: 'link', hidden: true, onclick: () => {
+      close(); const nav = document.querySelector('.nav button[data-k=more]'); if (nav) nav.click();
+      setTimeout(() => { const b = [...document.querySelectorAll('.subtabs button')].find((x) => /Settings/.test(x.textContent)); if (b) b.click(); }, 700);
+    } }, 'Open Settings');
+    const stkBox = h('div', { class: 'stk' }, stkBtn, stkMsg, openSettings);
+    let stkOk = false;
+    const stkWhy = () => (!navigator.onLine ? 'No internet right now. STK push needs a connection; you can still type the M-Pesa code by hand.'
+      : Sync.status().linked ? 'Not set up yet. Add your Safaricom details in More, Settings, M-Pesa STK push.' : 'Needs the cloud plan. Turn it on in More, Settings, Cloud sync, then add your Safaricom details under M-Pesa STK push.');
+    (async () => { stkOk = await Sync.stkReady(); if (!stkOk) { stkMsg.className = 'stkmsg hint'; stkMsg.textContent = stkWhy(); openSettings.hidden = !navigator.onLine; } })();
     const alive = () => document.body.contains(stkBox);
     async function startStk() {
+      if (!stkOk) { stkOk = await Sync.stkReady(); if (!stkOk) { stkMsg.className = 'stkmsg hint'; stkMsg.textContent = stkWhy(); openSettings.hidden = !navigator.onLine; return; } openSettings.hidden = true; }
       const ph = normPhone(phone.value); if (!ph) return toast('Type the customer phone number first');
       const v0 = vals(); let amt = num(f.mpesa.value);
       if (!amt) amt = Math.max(0, tot.total - v0.cash - v0.card - v0.credit) || tot.total;
