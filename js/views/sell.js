@@ -24,7 +24,7 @@ export function render() {
   };
   const showResults = () => {
     const list = C.findProducts(search.value, 24);
-    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, 'Nothing found. ',
+    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, C.S.products.length ? 'Nothing found. ' : 'No products yet. Add them in Stock (+ Add product or Import CSV), or sell an item without saving it. ',
       C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null)]));
   };
   function outOfStock(p) {
