@@ -1,14 +1,8 @@
 // Camera barcode scanner. Native BarcodeDetector when the phone has it, ZXing (lazy-loaded, cached offline) otherwise.
-import { h, beep, toast, money } from './util.js';
+import { h, beep, toast, money, validGtin } from './util.js';
 
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
-// EAN/UPC numbers end in a check digit. A misread (upside-down, blurry, half a code) almost never passes it.
-export function validGtin(code) {
-  if (!/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length)) return true; // not a retail number: nothing to check
-  const d = code.split('').map(Number); const check = d.pop(); let sum = 0;
-  d.reverse().forEach((v, i) => { sum += v * (i % 2 === 0 ? 3 : 1); });
-  return (10 - (sum % 10)) % 10 === check;
-}
+export { validGtin };
 let zxLoad;
 function loadZxing() {
   if (window.ZXing) return Promise.resolve();
@@ -85,7 +79,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
     if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50);
-      if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { nName.value = f.name; nHead.textContent = 'New barcode ' + code + ': name found online, check it'; } }); } }
+      if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { nName.value = f.name; nHead.textContent = 'New barcode ' + code + ': name found on ' + (f.source || 'the internet') + ', check it'; } }); } }
     renderCart();
     if (!continuous) close();
   }

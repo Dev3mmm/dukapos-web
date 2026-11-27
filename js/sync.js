@@ -44,6 +44,24 @@ export async function link(serverUrl, key) {
 export async function renew(code) { const j = await call('/renew', { code }, state.cfg.key); state.cfg.expires = j.expires; await save(); emit(); return j; }
 export async function unlink() { state.cfg = null; await db.setSetting('cloud', null); state.last = 0; emit(); }
 export const shopKey = () => (state.cfg && state.cfg.key) || '';
+export const api = (path, body) => call(path, body, state.cfg.key);
+export const isLinked = () => !!(state.cfg && state.cfg.key);
+// Product names + barcodes (never prices, stock or customers) go to the shared catalogue so other shops can find them.
+async function seedCatalog() {
+  if (await db.getSetting('catalogSeeded', false) || C.S.shop.shareNames === false) return;
+  const q = await db.getSetting('catalogQueue', []);
+  for (const p of C.S.products) if (p.barcode && /^\d{8,14}$/.test(p.barcode) && !q.some((x) => x.code === p.barcode && x.name === p.name)) q.push({ code: p.barcode, name: p.name, category: p.category || '' });
+  await db.setSetting('catalogQueue', q.slice(-400)); await db.setSetting('catalogSeeded', true);
+}
+async function flushCatalog() {
+  try {
+    if (C.S.shop.shareNames === false) return;
+    await seedCatalog();
+    const q = await db.getSetting('catalogQueue', []); if (!q.length) return;
+    const batch = q.slice(0, 50); await call('/catalog/contribute', { items: batch }, state.cfg.key);
+    await db.setSetting('catalogQueue', q.slice(batch.length));
+  } catch { /* next time */ }
+}
 
 async function dirtyChanges(limit = 300) {
   const out = [];
@@ -78,6 +96,7 @@ export async function syncNow(force = false) {
       if (!j.more && changes.length < 300) break;
     }
     if (touched) { await C.recomputeStock(); await C.loadWaiters(); }
+    await flushCatalog();
     state.last = Date.now(); await save();
   } catch (e) {
     state.error = e.status === 402 ? 'Cloud plan expired. The till still works offline.' : e.status === 401 ? 'Shop key no longer valid' : navigator.onLine ? 'Sync problem: ' + e.message : 'Offline';

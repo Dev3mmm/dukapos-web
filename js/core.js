@@ -1,6 +1,6 @@
 // Business logic: products, sales, credit, stock, stats, SMS outbox, M-Pesa matching, campaigns.
 import * as db from './db.js';
-import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr } from './util.js';
+import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr, validGtin } from './util.js';
 import { setLang } from './i18n.js';
 
 const state = { products: [], byId: new Map(), role: null, shop: {}, suppliers: [] };
@@ -18,6 +18,7 @@ export async function boot() {
     device: await db.getSetting('device', null),
     lowDefault: await db.getSetting('lowDefault', 5),
     credGap: await db.getSetting('credGap', 2),
+    shareNames: await db.getSetting('shareNames', true),
     payInfo: await db.getSetting('payInfo', ''),
     kraPin: await db.getSetting('kraPin', ''),
     vatOn: await db.getSetting('vatOn', false),
@@ -70,6 +71,10 @@ export async function saveProduct(p) {
   }
   const isNew = !p.id;
   await db.put('products', p);
+  if (isNew && p.barcode && state.shop.shareNames !== false && validGtin(p.barcode) && /^\d{8,14}$/.test(p.barcode)) {
+    const q = await db.getSetting('catalogQueue', []);
+    if (!q.some((x) => x.code === p.barcode && x.name === p.name)) { q.push({ code: p.barcode, name: p.name, category: p.category || '' }); await db.setSetting('catalogQueue', q.slice(-200)); }
+  }
   if (isNew && p.stock > 0) await db.put('stockMoves', { pid: p.id, ts: Date.now(), qty: p.stock, type: 'opening', cost: p.cost });
   await loadProducts();
   return p;

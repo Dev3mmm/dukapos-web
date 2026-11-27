@@ -78,7 +78,7 @@ export function render() {
       if (p.id || f.barcode.value.trim()) return;
       sTimer = setTimeout(async () => {
         const list = await searchByName(f.name.value); if (!list.length || p.id || f.barcode.value.trim()) return;
-        sugg.hidden = false; sugg.append(h('b', {}, 'Is it one of these?'), ...list.slice(0, 5).map((r) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { f.name.value = r.name; f.barcode.value = r.code; if (r.category && !f.category.value) f.category.value = r.category; sugg.hidden = true; checkCode(); } }, h('b', {}, r.name), h('small', {}, r.code))), h('small', {}, 'Suggested by Open Food Facts. Tap one to fill the name and barcode, or keep typing your own.'));
+        sugg.hidden = false; sugg.append(h('b', {}, 'Is it one of these?'), ...list.slice(0, 5).map((r) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { f.name.value = r.name; f.barcode.value = r.code; if (r.category && !f.category.value) f.category.value = r.category; sugg.hidden = true; checkCode(); } }, h('b', {}, r.name), h('small', {}, r.code + (r.source ? ' · ' + r.source : '')))), h('small', {}, 'Suggested by free online product databases. Tap one to fill the name and barcode, or keep typing your own.'));
       }, 600);
     });
     const note = h('div', { class: 'bcnote', hidden: true });
@@ -97,7 +97,7 @@ export function render() {
         if (r && f.barcode.value.trim() === code && !f.name.value.trim()) {
           note.hidden = false;
           note.append(h('b', {}, 'Found online'), h('div', {}, r.name), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { f.name.value = r.name; if (r.category && !f.category.value) f.category.value = r.category; note.hidden = true; } }, 'Use this name')),
-            h('small', {}, 'Suggested by Open Food Facts. Check it, then set your own price.'));
+            h('small', {}, 'Suggested by ' + (r.source || 'an online product database') + '. Check it, then set your own price.'));
         }
       }
     };

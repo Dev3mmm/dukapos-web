@@ -116,3 +116,11 @@ for (const m of ['append', 'prepend', 'replaceChildren']) {
   const orig = Element.prototype[m];
   Element.prototype[m] = function (...k) { return orig.apply(this, k.flat(2).filter((x) => x != null && x !== false)); };
 }
+
+// EAN/UPC numbers end in a check digit. A misread (upside-down, blurry, half a code) almost never passes it.
+export function validGtin(code) {
+  if (!/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length)) return true; // not a retail number: nothing to check
+  const d = code.split('').map(Number); const check = d.pop(); let sum = 0;
+  d.reverse().forEach((v, i) => { sum += v * (i % 2 === 0 ? 3 : 1); });
+  return (10 - (sum % 10)) % 10 === check;
+}
