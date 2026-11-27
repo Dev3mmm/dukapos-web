@@ -185,3 +185,6 @@ button.alert{font:inherit;color:inherit;text-align:left;cursor:pointer}.alert .g
 .sc-row .rm{background:#1d2a24;border-color:#3a5a4a;color:#ff9b93;width:28px;height:28px}
 
 .scan-top{display:flex;justify-content:space-between;align-items:center;color:#fff;padding:0 .1em .45em}.scan-x{border:1px solid #3a5a4a;background:#1d2a24;color:#fff;border-radius:99px;padding:.3em .9em;font-size:.95em;cursor:pointer}
+
+button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-height:1.35}.alert .go{display:block;margin-top:.15em}
+.alertrow{align-items:stretch}

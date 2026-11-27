@@ -8,7 +8,7 @@ export function modal(title, body, { wide = false, onClose } = {}) {
       h('div', { class: 'modal-head' }, h('b', {}, title), h('button', { class: 'x', onclick: close, 'aria-label': 'Close' }, '×')),
       h('div', { class: 'modal-body' }, body)));
   document.body.append(wrap);
-  const first = wrap.querySelector('input,select,textarea'); if (first && !first.readOnly) setTimeout(() => first.focus(), 30);
+  const first = wrap.querySelector('input:not(.search),select,textarea'); if (first && !first.readOnly) setTimeout(() => first.focus(), 30);
   return close;
 }
 
