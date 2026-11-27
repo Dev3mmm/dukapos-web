@@ -1,4 +1,6 @@
 import * as C from './core.js';
+import * as Sync from './sync.js';
+import { t } from './i18n.js';
 import { h, $, toast } from './util.js';
 import { inp } from './ui.js';
 
@@ -14,26 +16,31 @@ let current = 'sell';
 let deferredInstall;
 
 async function go(key, sub) {
-  const t = TABS.find((x) => x[0] === key); if (!t) return;
-  if (t[3] === 'owner' && !C.can('money')) { toast('Owner only'); return; }
+  const tab = TABS.find((x) => x[0] === key); if (!tab) return;
+  if (tab[3] === 'owner' && !C.can('money')) { toast('Owner only'); return; }
   current = key;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.k === key));
   const main = $('#main'); main.replaceChildren(h('div', { class: 'empty' }, 'Loading...'));
-  try { const mod = await t[2](); main.replaceChildren(await mod.render(sub)); } catch (e) { main.replaceChildren(h('div', { class: 'empty bad' }, 'Something went wrong: ' + e.message)); console.error(e); }
+  try { const mod = await tab[2](); main.replaceChildren(await mod.render(sub)); } catch (e) { main.replaceChildren(h('div', { class: 'empty bad' }, 'Something went wrong: ' + e.message)); console.error(e); }
   main.scrollTop = 0;
 }
 
 function shell() {
-  const nav = h('nav', { class: 'nav' }, TABS.filter((t) => !t[3] || C.can('money')).map(([k, label]) => h('button', { 'data-k': k, onclick: () => go(k) }, h('i', { class: 'ico ico-' + k }), h('span', {}, label))));
+  const nav = h('nav', { class: 'nav' }, TABS.filter((t) => !t[3] || C.can('money')).map(([k, label]) => h('button', { 'data-k': k, onclick: () => go(k) }, h('i', { class: 'ico ico-' + k }), h('span', {}, t(label)))));
   const net = h('span', { id: 'net', class: 'net' });
-  const upd = () => { net.textContent = navigator.onLine ? 'online' : 'offline'; net.className = 'net ' + (navigator.onLine ? 'on' : 'off'); };
+  const upd = () => {
+    const s = Sync.status();
+    if (s.linked) { net.textContent = s.error ? 'cloud: ' + (navigator.onLine ? 'problem' : 'offline') : s.running ? 'syncing...' : s.last ? 'synced ' + new Date(s.last).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : 'cloud'; net.className = 'net ' + (s.error ? 'off' : 'on'); net.title = s.error || ''; }
+    else { net.textContent = navigator.onLine ? 'online' : 'offline'; net.className = 'net ' + (navigator.onLine ? 'on' : 'off'); }
+  };
+  Sync.onStatus(upd);
   addEventListener('online', upd); addEventListener('offline', upd); upd();
-  const inst = h('button', { class: 'btn sm', id: 'install', hidden: true, onclick: async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; inst.hidden = true; } }, 'Install app');
+  const inst = h('button', { class: 'btn sm', id: 'install', hidden: true, onclick: async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; inst.hidden = true; } }, t('Install app'));
   if (deferredInstall) inst.hidden = false;
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; inst.hidden = false; });
   app.replaceChildren(
     h('header', { class: 'top' }, h('b', { class: 'brand' }, C.S.shop.name), h('span', { class: 'role' }, C.S.role), net, inst,
-      h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, 'Lock')),
+      h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
     h('main', { id: 'main' }), nav,
     h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm'));
 }
@@ -43,7 +50,7 @@ function loginScreen() {
   const msg = h('div', { class: 'bad' });
   const ok = () => { const r = C.login(pin.value); if (!r) { msg.textContent = 'Wrong PIN'; pin.value = ''; return; } start(); };
   pin.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
-  app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, C.S.shop.name), h('p', {}, 'Enter your PIN to start'), pin, h('button', { class: 'btn big-btn', onclick: ok }, 'Open'), msg));
+  app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, C.S.shop.name), h('p', {}, t('Enter your PIN to start')), pin, h('button', { class: 'btn big-btn', onclick: ok }, t('Open')), msg));
   pin.focus();
 }
 
@@ -63,6 +70,7 @@ function pollBridge() {
       if (e.type === 'sms') await C.smsResult(e.id, e.ok, e.err);
       else if (e.type === 'mpesa') await window.onMpesaSms(e.text, e.ts);
       else if (e.type === 'inbound') await C.handleInboundSms(e.phone, e.text);
+      else if (e.type === 'print' && !e.ok) toast('Printer problem: ' + (e.err || 'could not print') + '. Check it is on and paired.', 5000);
     }
     if (ev.some((e) => e.type === 'sms') && current === 'more') go('more', 'outbox');
   };
@@ -71,6 +79,11 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
+  await Sync.load();
+  if (Sync.status().linked) {
+    Sync.start(() => { if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
+    addEventListener('dukadirty', () => Sync.nudge());
+  }
   const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); } catch (e) { console.warn(e); } };
   tick(); setInterval(tick, 30 * 60 * 1000);
 }

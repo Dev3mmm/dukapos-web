@@ -1,4 +1,5 @@
 import * as C from '../core.js';
+import { t } from '../i18n.js';
 import * as db from '../db.js';
 import { h, money, num, toast, csvParse, csvCell, download } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
@@ -11,7 +12,7 @@ export function render() {
   const root = h('div', { class: 'stockv' });
   const list = h('div', { class: 'plist' });
   const search = inp({ class: 'search', placeholder: 'Search products', value: q, oninput: (e) => { q = e.target.value; page = 0; draw(); } });
-  const chips = h('div', { class: 'chips' }, [['all', 'All'], ['low', 'Low'], ['out', 'Out']].map(([k, t]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), 'data-k': k, onclick: () => { filter = k; page = 0; chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
+  const chips = h('div', { class: 'chips' }, [['all', t('All')], ['low', t('Low')], ['out', t('Out')]].map(([k, t]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), 'data-k': k, onclick: () => { filter = k; page = 0; chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
   const stat = h('div', { class: 'statline' });
 
   function draw() {
@@ -33,8 +34,8 @@ export function render() {
     h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.barcode, p.category].filter(Boolean).join(' · '))),
     h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
     h('div', { class: 'pact' },
-      h('button', { class: 'btn sm', onclick: () => receive(p) }, '+ Stock'),
-      C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => edit(p) }, 'Edit') : null));
+      h('button', { class: 'btn sm', onclick: () => receive(p) }, t('+ Stock')),
+      C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => edit(p) }, t('Edit')) : null));
 
   async function afterReceive(p, res) {
     if (res.restocked && res.waiting.length) {
@@ -49,7 +50,7 @@ export function render() {
     const close = modal('Receive ' + p.name, h('div', {}, h('p', {}, 'Now in stock: ' + p.stock + ' ' + (p.unit || 'pcs')), field('Quantity', qty), field('Cost per unit (KSh)', cost), field('Note', note),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
         try { const res = await C.receiveStock(p.id, qty.value, cost.value, note.value); close(); toast('Stock updated'); draw(); afterReceive(p, res); } catch (e) { toast(e.message); }
-      } }, 'Save'))));
+      } }, t('Save')))));
   }
   function edit(p0) {
     const p = { ...(p0 || { unit: 'pcs', stock: '', minStock: '' }) };
@@ -62,24 +63,26 @@ export function render() {
       cost: inp({ type: 'number', inputmode: 'decimal', value: p.cost || '' }),
       stock: inp({ type: 'number', inputmode: 'decimal', value: p.id ? p.stock : '', disabled: !!p.id }),
       minStock: inp({ type: 'number', inputmode: 'decimal', value: p.minStock === undefined ? '' : p.minStock }),
+      vat: sel(Object.entries(C.VAT_NAMES), p.vat || 'B'),
     };
-    const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; } }) }, 'Scan');
+    const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; } }) }, t('Scan'));
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
         if (!p.id) p.stock = f.stock.value;
         await C.saveProduct(p); close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field('Name', f.name), h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)),
+      field(t('Name'), f.name), h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
+      C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
-        p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, 'Delete') : null,
+        p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
         p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', name: p.name + ' (variant)', stock: '' }); } }, 'Copy as variant') : null,
-        h('button', { class: 'btn', onclick: save }, 'Save'))));
+        h('button', { class: 'btn', onclick: save }, t('Save')))));
   }
 
   function scanReceive() {
@@ -93,7 +96,7 @@ export function render() {
     const p = C.S.products; if (!p.length) return toast('No products');
     const box = h('div', { class: 'take' }, h('p', {}, 'Type the real counted quantity. Only changed rows are saved.'),
       ...p.map((x) => h('div', { class: 'trow' }, h('span', {}, x.name), h('small', {}, 'system ' + x.stock), inp({ type: 'number', inputmode: 'decimal', 'data-id': x.id, placeholder: String(x.stock) }))));
-    const close = modal('Stock take', h('div', {}, box, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
+    const close = modal(t('Stock take'), h('div', {}, box, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
       let n = 0; for (const i of box.querySelectorAll('input')) { if (i.value !== '') { const pr = C.S.byId.get(i.dataset.id); if (num(i.value) !== pr.stock) { await C.adjustStock(pr.id, i.value); n++; } } }
       close(); draw(); toast(n + ' product(s) corrected');
     } }, 'Save counts'))), { wide: true });
@@ -116,12 +119,12 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, '+ Add product') : null),
+    h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null),
     h('div', { class: 'toolbar wrap' }, chips,
-      h('button', { class: 'btn ghost sm', onclick: scanReceive }, 'Scan to receive'),
-      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: stockTake }, 'Stock take') : null,
-      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: importCsv }, 'Import CSV') : null,
-      h('button', { class: 'btn ghost sm', onclick: exportCsv }, 'Export')),
+      h('button', { class: 'btn ghost sm', onclick: scanReceive }, t('Scan to receive')),
+      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: stockTake }, t('Stock take')) : null,
+      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: importCsv }, t('Import CSV')) : null,
+      h('button', { class: 'btn ghost sm', onclick: exportCsv }, t('Export'))),
     stat, list);
   draw();
   return root;

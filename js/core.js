@@ -1,6 +1,7 @@
 // Business logic: products, sales, credit, stock, stats, SMS outbox, M-Pesa matching, campaigns.
 import * as db from './db.js';
-import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh } from './util.js';
+import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr } from './util.js';
+import { setLang } from './i18n.js';
 
 const state = { products: [], byId: new Map(), role: null, shop: {} };
 export const S = state;
@@ -16,7 +17,14 @@ export async function boot() {
     cashierPin: await db.getSetting('cashierPin', ''),
     device: await db.getSetting('device', null),
     lowDefault: await db.getSetting('lowDefault', 5),
+    kraPin: await db.getSetting('kraPin', ''),
+    vatOn: await db.getSetting('vatOn', false),
+    lang: await db.getSetting('lang', 'en'),
+    printer: await db.getSetting('printer', ''),
+    paper: await db.getSetting('paper', 32),
+    autoPrint: await db.getSetting('autoPrint', false),
   };
+  setLang(state.shop.lang);
   if (!state.shop.device) {
     state.shop.device = Math.random().toString(36).slice(2, 4).toUpperCase();
     await db.setSetting('device', state.shop.device);
@@ -33,10 +41,22 @@ export async function loadProducts() {
   state.products.sort((a, b) => a.name.localeCompare(b.name));
   state.byId = new Map(state.products.map((p) => [p.id, p]));
 }
+// Stock is the sum of the append-only movements, so tills that sold offline never overwrite each other's numbers.
+export async function recomputeStock() {
+  const moves = await db.all('stockMoves'); const sum = new Map();
+  for (const m of moves) sum.set(m.pid, (sum.get(m.pid) || 0) + m.qty);
+  for (const p of await db.all('products')) {
+    if (!sum.has(p.id)) continue;
+    const s = Math.round(sum.get(p.id) * 1000) / 1000;
+    if (p.stock !== s) { p.stock = s; await db.putRaw('products', p); }
+  }
+  await loadProducts();
+}
 export async function saveProduct(p) {
   p.name = String(p.name || '').trim();
   if (!p.name) throw new Error('Name needed');
   p.barcode = String(p.barcode || '').trim();
+  p.vat = p.vat || 'B';
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
   p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
   if (p.barcode) {
@@ -145,7 +165,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const no = state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(seq).padStart(4, '0');
   const sale = {
     no, ts: Date.now(), cashier,
-    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0 })),
+    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B' })),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, credit: pay.credit || 0 },
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
   };
@@ -185,7 +205,7 @@ export async function recentSales(n = 40) {
 export async function stats(from, to) {
   const sales = (await db.range('sales', 'ts', from, to - 1)).filter((s) => !s.voided);
   const pays = await db.range('payments', 'ts', from, to - 1);
-  const exps = await db.range('expenses', 'ts', from, to - 1);
+  const exps = (await db.range('expenses', 'ts', from, to - 1)).filter((e) => !e.deleted);
   const moves = await db.range('stockMoves', 'ts', from, to - 1);
   const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0 }, expenses: 0, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
   for (const s of sales) {
@@ -218,6 +238,32 @@ export async function addExpense(e) {
   e.ts = e.ts || Date.now(); return db.put('expenses', e);
 }
 
+// ---------- VAT (KRA eTIMS tax classes; prices are VAT inclusive) ----------
+export const VAT_RATES = { A: 0, B: 16, C: 0, D: 0, E: 8 };
+export const VAT_NAMES = { B: 'B 16%', E: 'E 8%', A: 'A exempt', C: 'C zero-rated' };
+export function vatBreakdown(sale) {
+  const f = sale.sub ? sale.total / sale.sub : 1; const out = {};
+  for (const i of sale.items) {
+    const k = i.vat || 'B'; const gross = i.qty * i.price * f; const rate = VAT_RATES[k] || 0;
+    const o = (out[k] ||= { rate, gross: 0, net: 0, vat: 0 });
+    const net = gross / (1 + rate / 100); o.gross += gross; o.net += net; o.vat += gross - net;
+  }
+  return out;
+}
+export const vatTotal = (sale) => Object.values(vatBreakdown(sale)).reduce((a, x) => a + x.vat, 0);
+export function receiptData(sale, balance = 0) {
+  const sh = state.shop; const m = (n) => ksh(n).replace('KSh ', '');
+  const pays = [];
+  if (sale.pay.cash) pays.push(['Cash', m(sale.pay.cash)]);
+  if (sale.pay.mpesa) pays.push(['M-Pesa' + (sale.mpesaRef ? ' ' + sale.mpesaRef : ''), m(sale.pay.mpesa)]);
+  if (sale.pay.card) pays.push(['Card', m(sale.pay.card)]);
+  if (sale.pay.credit) pays.push(['Credit', m(sale.pay.credit)]);
+  const vat = sh.vatOn ? Object.entries(vatBreakdown(sale)).filter(([, x]) => x.rate > 0).map(([k, x]) => ['VAT ' + VAT_NAMES[k] + ' incl', m(x.vat)]) : [];
+  return { shop: sh.name, phone: sh.phone, pin: sh.vatOn ? sh.kraPin : '', no: sale.no, when: dateStr(sale.ts) + ' ' + timeStr(sale.ts),
+    items: sale.items.map((i) => ({ name: i.name, qty: i.qty, price: m(i.price), total: m(i.qty * i.price) })),
+    discount: sale.discount ? m(sale.discount) : '', total: m(sale.total), pays, vat, balance: balance > 0 ? m(balance) : '', footer: sh.footer };
+}
+
 // ---------- SMS outbox ----------
 export async function queueSms(phone, text, type, meta = {}) {
   const n = normPhone(phone); if (!n) return null;
@@ -234,6 +280,7 @@ export function receiptText(sale, balance) {
   if (sale.pay.card) modes.push('Card ' + sale.pay.card);
   if (sale.pay.credit) modes.push('On credit ' + sale.pay.credit);
   lines.push('Paid: ' + modes.join(', '));
+  if (state.shop.vatOn) lines.push('Incl VAT ' + ksh(vatTotal(sale)) + (state.shop.kraPin ? ', PIN ' + state.shop.kraPin : ''));
   if (balance > 0) lines.push('Your balance: ' + ksh(balance));
   lines.push(state.shop.footer);
   return lines.join('. ').replace(/\.\./g, '.');
@@ -274,7 +321,7 @@ export async function creditReminders() {
 
 // ---------- waitlist ----------
 export const waitingFor = (pid) => state.waiters ? state.waiters.filter((w) => w.pid === pid && !w.notified) : [];
-export async function loadWaiters() { state.waiters = await db.all('waitlist'); }
+export async function loadWaiters() { state.waiters = (await db.all('waitlist')).filter((w) => !w.deleted); }
 export async function addWaiter({ pid, phone, name }) {
   const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
   await db.put('waitlist', { pid, phone: n, name: name || '', ts: Date.now(), notified: false });

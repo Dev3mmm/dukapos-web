@@ -45,8 +45,10 @@ export async function put(store, rec) {
     rec._dirty = 1;
   }
   await wrap((await tx(store, 'readwrite')).put(rec));
+  if (store !== 'settings' && store !== 'outbox') dispatchEvent(new Event('dukadirty'));
   return rec;
 }
+export async function putRaw(store, rec) { await wrap((await tx(store, 'readwrite')).put(rec)); return rec; }
 export async function get(store, key) { return wrap((await tx(store)).get(key)); }
 export async function all(store) { return wrap((await tx(store)).getAll()); }
 export async function del(store, key) { return wrap((await tx(store, 'readwrite')).delete(key)); }
@@ -66,7 +68,7 @@ export async function atomic(storeNames, fn) {
     const stamp = (r) => { if (!r.id) r.id = uid(); r.updatedAt = Date.now(); r._dirty = 1; return r; };
     let out;
     try { out = fn(h, stamp); } catch (e) { t.abort(); rej(e); return; }
-    t.oncomplete = () => res(out);
+    t.oncomplete = () => { dispatchEvent(new Event('dukadirty')); res(out); };
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error || new Error('aborted'));
   });

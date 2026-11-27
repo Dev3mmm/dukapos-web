@@ -2,30 +2,47 @@ import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, download, isoDate, printReceipt } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox, askPin } from '../ui.js';
-import { receiptHtml, showReceipt } from './sell.js';
+import { receiptHtml, showReceipt, doPrint } from './sell.js';
+import { t } from '../i18n.js';
+import * as Sync from '../sync.js';
+import * as esc from '../escpos.js';
+window.__esc = esc;
 
 export function render(start) {
   const panels = [
-    ['sales', 'Sales', salesPanel],
-    ['expenses', 'Expenses', expensesPanel],
-    ['outbox', 'SMS outbox', outboxPanel],
+    ['sales', t('Sales'), salesPanel],
+    ['expenses', t('Expenses'), expensesPanel],
+    ['outbox', t('SMS outbox'), outboxPanel],
   ];
-  if (C.can('settings')) panels.push(['settings', 'Settings', settingsPanel]);
+  if (C.can('settings')) panels.push(['settings', t('Settings'), settingsPanel]);
   return subtabs(panels, start);
 }
 
 async function salesPanel() {
   const ss = await C.recentSales(60); const box = h('div', {});
-  add(box, ss.length ? ss.map((s) => h('div', { class: 'prow' + (s.voided ? ' out' : ''), onclick: () => showSale(s, box) },
+  add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Last ' + ss.length + ' sales'), h('button', { class: 'btn sm ghost', onclick: exportSales }, 'Export all sales (CSV)')), ss.length ? ss.map((s) => h('div', { class: 'prow' + (s.voided ? ' out' : ''), onclick: () => showSale(s, box) },
     h('div', { class: 'pmain' }, h('b', {}, s.no + (s.voided ? ' (returned)' : '')), h('small', {}, dateStr(s.ts) + ' ' + timeStr(s.ts) + ' · ' + s.items.length + ' item(s) · ' + s.cashier)),
     h('div', { class: 'pnum' }, h('b', {}, money(s.total)), h('small', {}, ['cash', 'mpesa', 'card', 'credit'].filter((k) => s.pay[k]).join(' + ').replace('mpesa', 'M-Pesa'))))) : h('div', { class: 'empty' }, 'No sales yet.'));
   return box;
+}
+async function exportSales() {
+  const all = (await db.all('sales')).sort((a, b) => a.ts - b.ts);
+  const rows = [['date', 'time', 'receipt', 'item', 'qty', 'unit price', 'tax class', 'vat in line', 'line total', 'cash', 'mpesa', 'card', 'credit', 'mpesa code', 'customer phone', 'status']];
+  for (const s of all) {
+    const f = s.sub ? s.total / s.sub : 1;
+    for (const i of s.items) {
+      const k = i.vat || 'B'; const g = i.qty * i.price * f; const r = C.VAT_RATES[k] || 0;
+      rows.push([dateStr(s.ts), timeStr(s.ts), s.no, i.name, i.qty, i.price, k, (g - g / (1 + r / 100)).toFixed(2), g.toFixed(2), s.pay.cash, s.pay.mpesa, s.pay.card, s.pay.credit, s.mpesaRef || '', s.customerPhone || '', s.voided ? 'returned' : 'ok']);
+    }
+  }
+  const cell = (v) => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  download('sales-' + isoDate(Date.now()) + '.csv', rows.map((r) => r.map(cell).join(',')).join('\n'), 'text/csv');
 }
 async function showSale(s, box) {
   const bal = s.customerId ? await C.customerBalance(s.customerId) : 0;
   const close = modal('Sale ' + s.no, h('div', {}, h('div', { id: 'print-area' }, receiptHtml(s, bal)),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', onclick: printReceipt }, 'Print again'),
+      h('button', { class: 'btn', onclick: () => doPrint(s, bal) }, 'Print again'),
       !s.voided ? h('button', { class: 'btn danger ghost', onclick: async () => {
         if (!C.can('void')) { const pin = await askPin('Owner PIN to return this sale'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }
         if (!(await confirmBox('Return this whole sale? Stock goes back and any credit is cancelled.', 'Return sale'))) return;
@@ -35,13 +52,13 @@ async function showSale(s, box) {
 
 async function expensesPanel() {
   const t0 = new Date(); const from = new Date(t0.getFullYear(), t0.getMonth(), 1).getTime();
-  const es = (await db.range('expenses', 'ts', from, Date.now() + 1)).sort((a, b) => b.ts - a.ts); const tot = es.reduce((a, e) => a + e.amount, 0); const box = h('div', {});
-  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Amount' }); const cat = sel(['Rent', 'Salaries', 'Electricity', 'Transport', 'Stock bought (cash)', 'Airtime / data', 'Licences / tax', 'Other'].map((x) => [x, x]), 'Other'); const note = inp({ placeholder: 'Note (optional)' }); const mode = sel([['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['bank', 'Bank']], 'cash');
+  const es = (await db.range('expenses', 'ts', from, Date.now() + 1)).filter((e) => !e.deleted).sort((a, b) => b.ts - a.ts); const tot = es.reduce((a, e) => a + e.amount, 0); const box = h('div', {});
+  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Amount' }); const cat = sel(['Rent', 'Salaries', 'Electricity', 'Transport', 'Stock bought (cash)', 'Airtime / data', 'Licences / tax', 'Other'].map((x) => [x, x]), 'Other'); const note = inp({ placeholder: 'Note (optional)' }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['bank', 'Bank']], 'cash');
   add(box, h('div', { class: 'card' }, h('div', { class: 'grid2' }, field('Amount', amt), field('Type', cat)), h('div', { class: 'grid2' }, field('Paid from', mode), field('Note', note)),
-    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addExpense({ amount: amt.value, category: cat.value, note: note.value, mode: mode.value }); toast('Expense saved'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add expense'))),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addExpense({ amount: amt.value, category: cat.value, note: note.value, mode: mode.value }); toast('Expense saved'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Add expense')))),
     h('div', { class: 'statline' }, h('span', {}, 'This month'), h('b', {}, money(tot))),
     es.length ? es.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.category), h('small', {}, dateStr(e.ts) + (e.note ? ' · ' + e.note : ''))), h('div', { class: 'pnum' }, h('b', {}, money(e.amount)), h('small', {}, e.mode)),
-      C.can('settings') ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (await confirmBox('Delete this expense?')) { await db.del('expenses', e.id); box.parentNode.parentNode.refresh(); } } }, 'Delete')) : null)) : h('div', { class: 'empty' }, 'No expenses this month.'));
+      C.can('settings') ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (await confirmBox('Delete this expense?')) { e.deleted = true; await db.put('expenses', e); box.parentNode.parentNode.refresh(); } } }, t('Delete'))) : null)) : h('div', { class: 'empty' }, 'No expenses this month.'));
   return box;
 }
 
@@ -61,23 +78,63 @@ async function outboxPanel() {
 
 async function settingsPanel() {
   const s = C.S.shop;
-  const f = { name: inp({ value: s.name }), phone: inp({ value: s.phone, type: 'tel' }), footer: inp({ value: s.footer }), low: inp({ type: 'number', value: s.lowDefault }), op: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.ownerPin, placeholder: 'Owner PIN (blank = no login)' }), cp: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.cashierPin, placeholder: 'Cashier PIN' }) };
+  const prevLang = s.lang || 'en';
+  const f = { name: inp({ value: s.name }), phone: inp({ value: s.phone, type: 'tel' }), footer: inp({ value: s.footer }), low: inp({ type: 'number', value: s.lowDefault }), op: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.ownerPin, placeholder: 'Owner PIN (blank = no login)' }), cp: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.cashierPin, placeholder: 'Cashier PIN' }),
+    kra: inp({ value: s.kraPin, placeholder: 'e.g. P051234567Z' }), vat: inp({ type: 'checkbox', checked: !!s.vatOn }), lang: sel([['en', 'English'], ['sw', 'Kiswahili']], s.lang || 'en') };
   const restore = () => { const i = h('input', { type: 'file', accept: '.json', onchange: async () => { try { if (!(await confirmBox('Replace ALL data on this device with the backup?', 'Restore'))) return; await db.importAll(JSON.parse(await i.files[0].text())); await C.boot(); toast('Restored'); location.reload(); } catch (e) { toast(e.message); } } }); i.click(); };
   const connected = !!(window.AndroidBridge);
   return h('div', {},
-    h('div', { class: 'card' }, h('h4', {}, 'Shop'), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low),
+    h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
+      h('h4', {}, 'Tax (KRA)'), h('label', { class: 'chk' }, f.vat, h('span', {}, 'My prices include VAT: show VAT and my KRA PIN on receipts')), field('KRA PIN', f.kra, 'Receipts show VAT by tax class. Sending receipts live to KRA (eTIMS) needs your KRA device approval and is a separate step.'),
       h('h4', {}, 'Staff PINs'), h('div', { class: 'grid2' }, field('Owner PIN', f.op, 'Sees money, costs, settings'), field('Cashier PIN', f.cp, 'Can sell, scan, receive stock, take credit payments')),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value }); toast('Saved'); } }, 'Save settings'))),
-    h('div', { class: 'card' }, h('h4', {}, 'Backup'), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
-      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, 'Download backup'), h('button', { class: 'btn ghost', onclick: restore }, 'Restore from backup'))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
+    cloudCard(),
+    h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),
     h('div', { class: 'card' }, h('h4', {}, 'This device'), h('p', {}, connected ? 'Android app connected: texts go out from this phone and M-Pesa messages are read automatically.' : 'Running in the browser. Install the Android app for automatic SMS and M-Pesa reading.'),
       connected ? simBox() : null, h('small', {}, 'Device code ' + s.device + (connected && AndroidBridge.version ? ' · app ' + AndroidBridge.version() : ''))));
+}
+function cloudCard() {
+  const st = Sync.status(); const card = h('div', { class: 'card' }, h('h4', {}, 'Cloud sync (paid add-on)'));
+  const redraw = () => { const n = cloudCard(); card.replaceWith(n); };
+  const urlIn = inp({ value: Sync.url(), placeholder: 'https://… (cloud address)' });
+  if (!st.linked) {
+    const code = inp({ placeholder: 'Activation code DUKA-XXXX-XXXX' }); const key = inp({ placeholder: 'Shop key from your other device' });
+    card.append(h('p', {}, 'Keeps a safe copy of the shop in the cloud and lets the owner watch sales from their own phone. The till keeps working offline even if you never connect.'),
+      field('Cloud address', urlIn), field('Activation code', code),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await Sync.activate(urlIn.value.trim(), code.value, C.S.shop.name); toast('Cloud sync is on'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Activate'),),
+      h('hr'), h('p', {}, 'Already have it on another device? Enter that shop key:'), field('Shop key', key),
+      h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: async () => { try { await Sync.link(urlIn.value.trim(), key.value); toast('Linked. Loading the shop...'); setTimeout(() => location.reload(), 600); } catch (e) { toast(e.message, 4000); } } }, 'Link this device')));
+    return card;
+  }
+  const left = st.expires ? Math.ceil((st.expires - Date.now()) / 86400000) : 0;
+  const renewIn = inp({ placeholder: 'New activation code' });
+  card.append(h('p', { class: st.error ? 'bad' : 'ok' }, st.error || (st.last ? 'Last synced ' + timeStr(st.last) : 'Linked')),
+    h('p', {}, left > 0 ? 'Plan active, ' + left + ' day(s) left.' : 'Plan expired. The till works offline; add a code to sync again.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: async () => { await Sync.syncNow(true); redraw(); } }, 'Sync now'),
+      h('button', { class: 'btn ghost', onclick: () => { const k = Sync.shopKey(); const c = modal('Shop key', h('div', {}, h('p', {}, 'Type this on the owner\'s phone or another till (Settings, Cloud sync, Link this device). Keep it private.'), h('textarea', { rows: 2, readonly: true }, k), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => c() }, 'Close')))); } }, 'Show shop key'),
+      h('button', { class: 'btn ghost danger', onclick: async () => { if (await confirmBox('Stop syncing on this device? Your shop data stays here.', 'Disconnect')) { await Sync.unlink(); location.reload(); } } }, 'Disconnect')),
+    field('Extend plan', renewIn), h('button', { class: 'btn sm', onclick: async () => { try { await Sync.renew(renewIn.value); toast('Plan extended'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Add code'));
+  return card;
+}
+function printerBox() {
+  const B = window.AndroidBridge; if (!B || !B.btDevices) return null;
+  let devs = []; try { devs = JSON.parse(B.btDevices()); } catch { /* none */ }
+  const s = C.S.shop;
+  const pr = sel([['', 'No receipt printer (use Print dialog)']].concat(devs.map((d) => [d.address, d.name])), s.printer || '', { onchange: async (e) => { await C.saveShop({ printer: e.target.value }); toast('Printer saved'); } });
+  const paper = sel([['32', '58 mm paper'], ['48', '80 mm paper']], String(s.paper || 32), { onchange: async (e) => { await C.saveShop({ paper: Number(e.target.value) }); } });
+  const auto = inp({ type: 'checkbox', checked: !!s.autoPrint, onchange: async (e) => { await C.saveShop({ autoPrint: e.target.checked }); } });
+  return h('div', {}, h('b', {}, 'Bluetooth receipt printer'), h('p', {}, devs.length ? 'Pair the printer in the phone Bluetooth settings first, then pick it here.' : 'No paired Bluetooth devices found. Pair the printer in the phone Bluetooth settings, then open this page again.'),
+    field('Printer', pr), field('Paper', paper), h('label', { class: 'chk' }, auto, h('span', {}, 'Print the receipt automatically after each sale')),
+    s.printer ? h('button', { class: 'btn sm ghost', onclick: () => { const { receiptBytes, toBase64 } = window.__esc || {}; if (window.__esc) B.btPrint(s.printer, toBase64(receiptBytes({ shop: s.name, phone: s.phone, pin: '', no: 'TEST', when: 'Printer test', items: [{ name: 'Test item', qty: 1, price: '100', total: '100' }], discount: '', total: '100', pays: [[t('Cash'), '100']], vat: [], balance: '', footer: s.footer }, Number(s.paper) || 32))); } }, 'Print a test receipt') : null);
 }
 function simBox() {
   const B = window.AndroidBridge; let sims = []; try { sims = JSON.parse(B.sims()); } catch { /* none */ }
   const ok = B.smsAllowed();
   return h('div', {},
     ok ? h('p', { class: 'ok' }, 'SMS permission given') : h('div', {}, h('p', { class: 'bad' }, 'SMS permission is missing, so texts cannot be sent.'), h('button', { class: 'btn sm', onclick: () => B.askPermissions() }, 'Give permission')),
+    printerBox(),
     sims.length > 1 ? field('Send texts from which SIM?', sel(sims.map((x) => [String(x.subId), 'SIM ' + x.slot + ' ' + x.name]), String((sims.find((x) => x.chosen) || sims[0]).subId), { onchange: (e) => { B.setSim(parseInt(e.target.value, 10)); toast('SIM saved'); } })) : null);
 }
 export { showReceipt };
