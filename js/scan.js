@@ -13,11 +13,14 @@ function loadZxing() {
 }
 
 // openScanner({ continuous, onCode(code) -> optional string shown as status }) -> { close }
-export function openScanner({ continuous = false, onCode, search, pick, create, lookup }) {
+export function openScanner({ continuous = false, onCode, search, pick, create, lookup, undo }) {
   let stream, stopped = false, last = '', lastAt = 0, raf, track, torchOn = false, unknown = '', clear = true;
   const status = h('div', { class: 'scan-status' }, 'Point at a barcode');
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
-  const torchBtn = h('button', { class: 'btn ghost', hidden: true, onclick: async () => { torchOn = !torchOn; try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { /* no torch */ } } }, 'Light');
+  let native = !!(window.AndroidBridge && typeof AndroidBridge.scanStart === 'function');
+  const holder = h('div', { class: 'scan-native' });
+  let syncTimer, lastRect = '';
+  const torchBtn = h('button', { class: 'btn ghost', hidden: true, onclick: async () => { torchOn = !torchOn; if (native) { AndroidBridge.scanTorch(torchOn); return; } try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { /* no torch */ } } }, 'Light');
   const typed = h('input', { class: 'scan-type', inputmode: 'numeric', placeholder: 'or type the barcode / last digits', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { handle(e.target.value.trim()); e.target.value = ''; } } });
   const res = h('div', { class: 'scan-res' });
   const find = search ? h('input', { class: 'scan-type', placeholder: 'Not found? Type the product name and tap it', oninput: (e) => {
@@ -41,9 +44,9 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
   } }, 'Add item');
   const newBox = create ? h('div', { class: 'scan-new', hidden: true }, nHead, nName, nPrice, nStock, nBtn) : null;
   const box = h('div', { class: 'scan-overlay' },
-    h('div', { class: 'scan-card' }, video, h('div', { class: 'scan-line' }), status,
+    h('div', { class: 'scan-card' }, native ? holder : video, native ? null : h('div', { class: 'scan-line' }), status,
       newBox, h('div', { class: 'scan-row' }, typed), find ? h('div', { class: 'scan-row col' }, find, res) : null,
-      h('div', { class: 'scan-row' }, torchBtn, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
+      h('div', { class: 'scan-row' }, torchBtn, undo ? h('button', { class: 'btn ghost', onclick: () => { status.textContent = undo(); unknown = ''; if (newBox) newBox.hidden = true; } }, 'Undo last') : null, h('button', { class: 'btn', onclick: close }, continuous ? 'Done' : 'Cancel'))));
   document.body.append(box);
 
   function handle(code) {
@@ -60,12 +63,36 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     if (!continuous) close();
   }
   function close() {
-    stopped = true; cancelAnimationFrame(raf);
+    stopped = true; cancelAnimationFrame(raf); clearInterval(syncTimer);
+    if (native) { try { AndroidBridge.scanStop(); } catch { /* ignore */ } window.onNativeScan = null; window.onNativeScanError = null; }
     if (stream) stream.getTracks().forEach((t) => t.stop());
     box.remove();
   }
 
-  (async () => {
+  // The app's own camera (ML Kit): fast, with real autofocus. The page only says where the picture goes.
+  function startNative() {
+    const rect = () => { const r = holder.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    window.onNativeScan = (code) => { if (stopped) return; if (code) handle(String(code)); else clear = true; };
+    window.onNativeScanError = () => { if (!stopped) fallbackWeb(); };
+    torchBtn.hidden = false;
+    setTimeout(() => {
+      if (stopped) return;
+      const r = rect(); let ok = false;
+      try { ok = AndroidBridge.scanStart(r[0], r[1], r[2], r[3]); } catch { ok = false; }
+      if (!ok) return fallbackWeb();
+      lastRect = r.join(',');
+      syncTimer = setInterval(() => { const n = rect(); const key = n.join(','); if (key !== lastRect) { lastRect = key; try { AndroidBridge.scanMove(n[0], n[1], n[2], n[3]); } catch { /* ignore */ } } }, 150);
+    }, 60);
+  }
+  function fallbackWeb() {
+    if (!native) return;
+    native = false; clearInterval(syncTimer); try { AndroidBridge.scanStop(); } catch { /* ignore */ }
+    window.onNativeScan = null; torchBtn.hidden = true;
+    holder.replaceWith(video, h('div', { class: 'scan-line' }));
+    startWeb();
+  }
+  if (native) startNative(); else startWeb();
+  async function startWeb() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       video.srcObject = stream; await video.play();
@@ -109,7 +136,7 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
         tick();
       } catch (e) { status.textContent = String(e.message || e); toast('Camera scanning not available, type the code'); }
     }
-  })();
+  }
   return { close };
 }
 

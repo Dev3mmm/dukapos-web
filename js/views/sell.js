@@ -17,7 +17,14 @@ export function render() {
   const cartBox = h('div', { class: 'cart' });
   const bar = h('div', { class: 'chargebar' });
 
+  const lastAdded = [];
+  const undoLast = () => {
+    const l = lastAdded.pop(); if (!l) return 'Nothing to undo';
+    const idx = cart.findIndex((x) => x.pid === l.pid); if (idx < 0) return 'Already removed';
+    cart[idx].qty -= l.qty; const nm = cart[idx].name; if (cart[idx].qty <= 0) cart.splice(idx, 1); drawCart(); return 'Removed ' + nm;
+  };
   const addProduct = (p, qty = 1) => {
+    lastAdded.push({ pid: p.id, qty }); if (lastAdded.length > 30) lastAdded.shift();
     const line = cart.find((l) => l.pid === p.id);
     if (line) line.qty += qty;
     else cart.push({ pid: p.id, name: p.name, price: p.price, cost: p.cost, qty, unit: p.unit, vat: p.vat || 'B' });
@@ -90,7 +97,8 @@ export function render() {
           h('button', { onclick: () => { l.qty = Math.max(0, l.qty - 1); if (!l.qty) cart.splice(idx, 1); drawCart(); } }, '−'),
           inp({ type: 'number', inputmode: 'decimal', value: l.qty, onchange: (e) => { l.qty = num(e.target.value); if (l.qty <= 0) cart.splice(idx, 1); drawCart(); } }),
           h('button', { onclick: () => { l.qty += 1; drawCart(); } }, '+')),
-        h('div', { class: 'ln-total' }, money(l.qty * l.price))))) : h('div', { class: 'empty' }, t('Cart empty. Scan or tap a product.')),
+        h('div', { class: 'ln-total' }, money(l.qty * l.price)),
+        h('button', { class: 'rm', 'aria-label': 'Remove ' + l.name, onclick: () => { cart.splice(idx, 1); drawCart(); } }, '×')))) : h('div', { class: 'empty' }, t('Cart empty. Scan or tap a product.')),
       h('div', { class: 'cart-foot' },
         h('button', { class: 'link', onclick: async () => {
           if (!C.can('discount')) { const pin = await askPin('Owner PIN to give a discount'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }
@@ -219,7 +227,7 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode }) }, t('Scan'))),
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast }) }, t('Scan'))),
     h('div', { class: 'sell-grid' }, results, cartBox), bar);
   showResults(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);

@@ -38,9 +38,24 @@ async function exportSales() {
   const cell = (v) => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   download('sales-' + isoDate(Date.now()) + '.csv', rows.map((r) => r.map(cell).join(',')).join('\n'), 'text/csv');
 }
+async function returnLine(s, idx, left, owes, after) {
+  const it = s.items[idx];
+  const q = inp({ type: 'number', inputmode: 'decimal', value: left, min: 0, max: left });
+  const how = sel([['cash', 'Give the money back in cash'], ['mpesa', 'Give the money back by M-Pesa']].concat(owes ? [['credit', 'Take it off what the customer owes']] : []), 'cash');
+  const close = modal('Return ' + it.name, h('div', {}, h('p', {}, 'Sold ' + it.qty + ' at ' + money(it.price) + '. The item goes back into stock.'), field('How many are coming back?', q), field('Money', how),
+    h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => {
+      if (!C.can('void')) { const pin = await askPin('Owner PIN to take an item back'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }
+      try { const r = await C.returnItems(s.id, [{ i: idx, qty: q.value }], how.value, C.S.role); close(); toast('Returned. ' + money(r.amount) + ' ' + (r.mode === 'credit' ? 'taken off their balance' : 'to give back')); after(); } catch (e) { toast(e.message); }
+    } }, 'Return item'))));
+}
 async function showSale(s, box) {
   const bal = s.customerId ? await C.customerBalance(s.customerId) : 0;
-  const close = modal('Sale ' + s.no, h('div', {}, h('div', { id: 'print-area' }, receiptHtml(s, bal)),
+  const retBox = !s.voided ? h('div', { class: 'retlist' }, h('b', {}, 'Customer changed their mind?'), s.items.map((it, idx) => {
+    const left = it.qty - C.returnedQty(s, idx);
+    return h('div', { class: 'retrow' }, h('span', {}, it.name + ' x' + it.qty + (left < it.qty ? ' (' + (it.qty - left) + ' returned)' : '')),
+      left > 0 ? h('button', { class: 'btn sm ghost', onclick: () => returnLine(s, idx, left, bal > 0.5, () => { close(); box.parentNode.parentNode.refresh(); }) }, 'Return') : h('small', {}, 'all returned'));
+  })) : null;
+  const close = modal('Sale ' + s.no, h('div', {}, h('div', { id: 'print-area' }, receiptHtml(s, bal)), retBox,
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => doPrint(s, bal) }, 'Print again'),
       !s.voided ? h('button', { class: 'btn danger ghost', onclick: async () => {

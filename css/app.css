@@ -163,3 +163,10 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 .scan-card{max-height:94vh;overflow:auto}.scan-new{display:flex;flex-direction:column;gap:6px;background:#17251e;border:1px solid #2f4a3d;border-radius:12px;padding:.6em;margin:.4em 0}.scan-new b{color:#cfe9db;font-size:.9em}
 
 .bcnote{background:#eef7f1;border:1px solid #cfe5d8;border-radius:10px;padding:.55em .7em;margin:.2em 0 .4em}.bcnote b{display:block;color:#0a7a4b}.tiles-head{grid-column:1/-1;font-size:.82em;color:var(--mut);padding:.1em .2em}
+
+.line{grid-template-columns:1fr auto auto auto}
+.rm{width:30px;height:30px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--red);font-size:1.2em;line-height:1;cursor:pointer}
+.retlist{margin:.6em 0;padding:.6em;background:#fff8e6;border:1px solid #f0d99a;border-radius:10px}.retlist b{display:block;margin-bottom:.3em}
+.retrow{display:flex;justify-content:space-between;align-items:center;gap:.6em;padding:.25em 0;border-top:1px dashed #ecd9a8}.retrow:first-of-type{border-top:0}
+
+.scan-native{width:100%;aspect-ratio:16/10;border-radius:10px;background:#000}

@@ -135,7 +135,8 @@ export async function customerBalance(cid) {
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided);
   const pays = await db.byIndex('payments', 'customerId', cid);
   const owed = sales.reduce((a, s) => a + (s.pay.credit || 0), 0);
-  return owed - pays.reduce((a, p) => a + p.amount, 0);
+  const taken = sales.reduce((a, s) => a + (s.returns || []).filter((r) => r.mode === 'credit').reduce((b, r) => b + r.amount, 0), 0);
+  return owed - taken - pays.reduce((a, p) => a + p.amount, 0);
 }
 export async function debtors() {
   const cs = await db.all('customers'); const out = [];
@@ -210,6 +211,32 @@ export async function voidSale(id, by = 'owner') {
   });
   await loadProducts();
 }
+// Customer changed their mind about some items after paying: put them back in stock and record how the money was handled.
+export const returnedQty = (s, idx) => (s.returns || []).reduce((a, r) => a + r.items.filter((x) => x.i === idx).reduce((b, x) => b + x.qty, 0), 0);
+export async function returnItems(saleId, picks, mode = 'cash', by = 'owner') {
+  const s = await db.get('sales', saleId); if (!s || s.voided) throw new Error('This sale is already returned');
+  s.returns = s.returns || []; const f = s.sub ? s.total / s.sub : 1; const items = []; let amount = 0;
+  for (const { i, qty } of picks) {
+    const line = s.items[i]; if (!line) continue;
+    const left = line.qty - returnedQty(s, i); const q = num(qty);
+    if (q > left + 1e-9) throw new Error('Only ' + left + ' left to return on ' + line.name);
+    if (q <= 0) continue;
+    items.push({ i, pid: line.pid, name: line.name, qty: q, price: line.price, cost: line.cost || 0 }); amount += q * line.price * f;
+  }
+  if (!items.length) throw new Error('Nothing left to return on those items');
+  amount = Math.round(amount * 100) / 100;
+  s.returns.push({ ts: Date.now(), by, mode, amount, items });
+  await db.atomic(['sales', 'products', 'stockMoves'], (h, stamp) => {
+    h.sales.put(stamp(s));
+    for (const it of items) {
+      const p = it.pid && state.byId.get(it.pid); if (!p) continue;
+      p.stock += it.qty; h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: it.qty, type: 'return', cost: p.cost, ref: s.no }));
+    }
+  });
+  await loadProducts();
+  return { amount, mode };
+}
 export async function recentSales(n = 40) {
   const a = (await db.all('sales')).sort((x, y) => y.ts - x.ts);
   return a.slice(0, n);
@@ -226,6 +253,11 @@ export async function stats(from, to) {
     r.sales += s.total; r.cash += s.pay.cash; r.mpesa += s.pay.mpesa; r.card += s.pay.card; r.credit += s.pay.credit;
     for (const i of s.items) { r.cogs += i.cost * i.qty; r.items += i.qty; const t = (r.top[i.name] ||= { qty: 0, amt: 0 }); t.qty += i.qty; t.amt += i.qty * i.price; }
     const c = (r.cashier[s.cashier] ||= { count: 0, amt: 0 }); c.count++; c.amt += s.total;
+    for (const rt of s.returns || []) {
+      r.sales -= rt.amount;
+      for (const it of rt.items) { r.cogs -= it.cost * it.qty; r.items -= it.qty; const t = r.top[it.name]; if (t) { t.qty -= it.qty; t.amt -= it.qty * it.price; } }
+      if (rt.mode === 'credit') r.credit -= rt.amount; else if (r[rt.mode] !== undefined) r[rt.mode] -= rt.amount;
+    }
   }
   for (const p of pays) r.collected[p.mode] = (r.collected[p.mode] || 0) + p.amount;
   for (const e of exps) { r.expenses += e.amount; const k = e.category || 'Other'; r.expByCat[k] = (r.expByCat[k] || 0) + e.amount; }
@@ -256,6 +288,7 @@ export async function series(from, to) {
   for (const s of sales) {
     const i = idx(s.ts); if (i < 0 || i >= n) continue; const f = s.sub ? s.total / s.sub : 1;
     out.sales[i] += s.total; out.profit[i] += s.items.reduce((a, it) => a + (it.price - (it.cost || 0)) * it.qty * f, 0);
+    for (const rt of s.returns || []) { out.sales[i] -= rt.amount; out.profit[i] -= rt.amount - rt.items.reduce((a, it) => a + (it.cost || 0) * it.qty, 0); }
   }
   return out;
 }
