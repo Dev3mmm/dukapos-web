@@ -1,0 +1,172 @@
+import * as C from '../core.js';
+import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt } from '../util.js';
+import { modal, field, inp, askPin } from '../ui.js';
+import { openScanner } from '../scan.js';
+
+let cart = [];
+let discount = 0;
+
+export function render() {
+  const root = h('div', { class: 'sell' });
+  const search = inp({ id: 'q', class: 'search', placeholder: 'Scan or type name / barcode / last digits', enterkeyhint: 'search' });
+  const results = h('div', { class: 'tiles' });
+  const cartBox = h('div', { class: 'cart' });
+  const bar = h('div', { class: 'chargebar' });
+
+  const addProduct = (p, qty = 1) => {
+    const line = cart.find((l) => l.pid === p.id);
+    if (line) line.qty += qty;
+    else cart.push({ pid: p.id, name: p.name, price: p.price, cost: p.cost, qty, unit: p.unit });
+    drawCart();
+  };
+  const showResults = () => {
+    const list = C.findProducts(search.value, 24);
+    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, 'Nothing found. ',
+      C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null)]));
+  };
+  function outOfStock(p) {
+    const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
+    const close = modal(p.name + ' is out of stock', h('div', {}, h('p', {}, 'Take the customer\'s number. When it is back, you can tell them with one tap.'), field('Phone', ph), field('Name', nm),
+      h('div', { class: 'row wrap end' },
+        h('button', { class: 'btn ghost', onclick: () => { close(); addProduct(p); } }, 'Sell anyway'),
+        h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, 'Add to waitlist'))));
+  }
+  const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : addProduct(p)) },
+    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left')));
+
+  const fromCode = (code) => {
+    const hit = C.findProducts(code, 5);
+    if (hit.length === 1) { addProduct(hit[0]); return 'Added ' + hit[0].name; }
+    if (!hit.length) return 'Unknown barcode ' + code + '. Add it in Stock.';
+    search.value = code; showResults(); return hit.length + ' matches, choose from the list';
+  };
+  search.addEventListener('input', showResults);
+  search.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const hit = C.findProducts(search.value, 5);
+    if (hit.length === 1) { addProduct(hit[0]); search.value = ''; showResults(); }
+  });
+
+  function customItem(name = '') {
+    const n = inp({ value: name, placeholder: 'Item name' }); const p = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Price' });
+    const close = modal('Custom item', h('div', {}, field('Name', n), field('Price', p),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => {
+        if (!n.value.trim() || num(p.value) <= 0) return toast('Name and price needed');
+        cart.push({ pid: null, name: n.value.trim(), price: num(p.value), cost: 0, qty: 1 }); close(); drawCart();
+      } }, 'Add'))));
+  }
+
+  function drawCart() {
+    const t = C.cartTotals(cart, discount);
+    cartBox.replaceChildren(
+      cart.length ? h('div', { class: 'lines' }, cart.map((l, idx) => h('div', { class: 'line' },
+        h('div', { class: 'ln-name' }, h('b', {}, l.name),
+          C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: (e) => { l.price = num(e.target.value); drawCart(); } }) : h('small', {}, money(l.price))),
+        h('div', { class: 'qty' },
+          h('button', { onclick: () => { l.qty = Math.max(0, l.qty - 1); if (!l.qty) cart.splice(idx, 1); drawCart(); } }, '−'),
+          inp({ type: 'number', inputmode: 'decimal', value: l.qty, onchange: (e) => { l.qty = num(e.target.value); if (l.qty <= 0) cart.splice(idx, 1); drawCart(); } }),
+          h('button', { onclick: () => { l.qty += 1; drawCart(); } }, '+')),
+        h('div', { class: 'ln-total' }, money(l.qty * l.price))))) : h('div', { class: 'empty' }, 'Cart empty. Scan or tap a product.'),
+      h('div', { class: 'cart-foot' },
+        h('button', { class: 'link', onclick: async () => {
+          if (!C.can('discount')) { const pin = await askPin('Owner PIN to give a discount'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }
+          const v = inp({ type: 'number', inputmode: 'decimal', value: discount || '' });
+          const close = modal('Discount (KSh)', h('div', {}, v, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { discount = num(v.value); close(); drawCart(); } }, 'Apply'))));
+        } }, discount ? 'Discount ' + money(discount) + ' (change)' : 'Add discount'),
+        h('button', { class: 'link', onclick: () => customItem() }, '+ custom item'),
+        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; drawCart(); } }, 'Clear') : null));
+    bar.replaceChildren(h('div', {}, h('small', {}, cart.reduce((a, l) => a + l.qty, 0) + ' items'), h('b', { class: 'big' }, money(t.total))),
+      h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, 'Charge'));
+  }
+
+  async function pay() {
+    const t = C.cartTotals(cart, discount);
+    const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: t.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
+    const tender = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Cash received' });
+    const ref = inp({ placeholder: 'M-Pesa code (e.g. UAB12CD34E)', style: 'text-transform:uppercase' });
+    const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' });
+    const cname = inp({ placeholder: 'Name (optional)' });
+    const rcpt = inp({ type: 'checkbox', checked: true }); const offers = inp({ type: 'checkbox' });
+    const promise = inp({ type: 'date', value: isoDate(Date.now() + 7 * 86400000) });
+    const info = h('div', { class: 'payinfo' });
+    const mp = h('div', { class: 'mpesa-pick' });
+    const credRow = h('div', { class: 'credrow', hidden: true }, field('Customer will pay by', promise));
+    const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), credit: num(f.credit.value) });
+    const refresh = () => {
+      const v = vals(); const left = t.total - v.cash - v.mpesa - v.card - v.credit;
+      const change = v.cash > 0 && num(tender.value) > v.cash ? num(tender.value) - v.cash : 0;
+      info.replaceChildren(h('b', { class: Math.abs(left) < 0.5 ? 'ok' : 'bad' }, Math.abs(left) < 0.5 ? 'Ready' : (left > 0 ? 'Still to allocate ' : 'Over by ') + money(Math.abs(left))), change ? h('span', {}, ' · Change ' + money(change)) : null);
+      credRow.hidden = !(v.credit > 0);
+    };
+    const all = (m) => { Object.keys(f).forEach((k) => (f[k].value = k === m ? t.total : '')); refresh(); };
+    Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh);
+    const un = await C.unmatchedMpesa();
+    const matching = un.filter((m) => Math.abs(m.amount - t.total) < 0.5 || (num(f.mpesa.value) && m.amount === num(f.mpesa.value)));
+    if (un.length) mp.append(h('small', {}, 'M-Pesa received lately (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { all('mpesa'); f.mpesa.value = Math.min(m.amount, t.total); f.cash.value = t.total - num(f.mpesa.value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, m.name.split(' ')[0] + ' ' + money(m.amount))));
+    refresh();
+
+    const doSale = async (btn) => {
+      const v = vals();
+      if (v.credit > 0 && !normPhone(phone.value)) return toast('Credit needs the customer phone number');
+      if (phone.value && !normPhone(phone.value)) return toast('Phone number looks wrong');
+      btn.disabled = true;
+      try {
+        const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
+        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: v, customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role });
+        if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
+        if (v.credit > 0 && cust) await C.setPromise(cust.id, new Date(promise.value + 'T09:00:00').getTime());
+        const bal = cust ? await C.customerBalance(cust.id) : 0;
+        if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
+        cart = []; discount = 0; close(); drawCart(); search.value = ''; showResults();
+        if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
+        showReceipt(sale, bal);
+      } catch (e) { toast(e.message); btn.disabled = false; }
+    };
+    const go = h('button', { class: 'btn big-btn', onclick: (e) => doSale(e.target) }, 'Complete sale');
+    const close = modal('Pay ' + money(t.total), h('div', { class: 'pay' },
+      h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'credit'].map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + (m === 'mpesa' ? 'M-Pesa' : m)))),
+      h('div', { class: 'grid2' }, field('Cash', f.cash), field('M-Pesa', f.mpesa), field('Card', f.card), field('Credit (pay later)', f.credit)),
+      tender, mp, field('M-Pesa code', ref), credRow, info,
+      h('hr'),
+      h('div', { class: 'cust' }, h('b', {}, 'Customer (optional, for receipt)'),
+        h('div', { class: 'grid2' }, field('Phone', phone), field('Name', cname)),
+        h('label', { class: 'chk' }, rcpt, h('span', {}, 'Send receipt by SMS')),
+        h('label', { class: 'chk' }, offers, h('span', {}, 'Customer agrees to get offers and restock alerts'))),
+      go));
+  }
+
+  root.append(
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode }) }, 'Scan')),
+    h('div', { class: 'sell-grid' }, results, cartBox), bar);
+  showResults(); drawCart();
+  setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
+  return root;
+}
+
+export function receiptHtml(sale, balance) {
+  const shop = C.S.shop;
+  return h('div', { class: 'receipt' },
+    h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null,
+    h('div', { class: 'c' }, 'Receipt ' + sale.no), h('div', { class: 'c' }, dateStr(sale.ts) + ' ' + timeStr(sale.ts)), h('hr'),
+    sale.items.map((i) => h('div', { class: 'rl' }, h('span', {}, i.name + (i.qty !== 1 ? ' x' + i.qty : '')), h('span', {}, money(i.qty * i.price)))),
+    h('hr'),
+    sale.discount ? h('div', { class: 'rl' }, h('span', {}, 'Discount'), h('span', {}, '-' + money(sale.discount))) : null,
+    h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL'), h('span', {}, money(sale.total))),
+    sale.pay.cash ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Cash'), h('span', {}, money(sale.pay.cash))) : null,
+    sale.pay.mpesa ? h('div', { class: 'rl' }, h('span', {}, 'Paid by M-Pesa' + (sale.mpesaRef ? ' ' + sale.mpesaRef : '')), h('span', {}, money(sale.pay.mpesa))) : null,
+    sale.pay.card ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Card'), h('span', {}, money(sale.pay.card))) : null,
+    sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
+    balance > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Your balance'), h('span', {}, money(balance))) : null,
+    h('hr'), h('div', { class: 'c' }, shop.footer));
+}
+
+export function showReceipt(sale, balance) {
+  const rc = receiptHtml(sale, balance);
+  const text = C.receiptText(sale, balance);
+  const wa = sale.customerPhone ? 'https://wa.me/' + sale.customerPhone + '?text=' + encodeURIComponent(text) : 'https://wa.me/?text=' + encodeURIComponent(text);
+  const close = modal('Sale complete', h('div', {}, h('div', { id: 'print-area' }, rc),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: printReceipt }, 'Print'),
+      h('a', { class: 'btn ghost', href: wa, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
+      h('button', { class: 'btn big-btn', onclick: () => { close(); const q = document.getElementById('q'); q && q.focus(); } }, 'New sale'))));
+}

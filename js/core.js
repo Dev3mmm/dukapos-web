@@ -1,0 +1,349 @@
+// Business logic: products, sales, credit, stock, stats, SMS outbox, M-Pesa matching, campaigns.
+import * as db from './db.js';
+import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh } from './util.js';
+
+const state = { products: [], byId: new Map(), role: null, shop: {} };
+export const S = state;
+
+export async function boot() {
+  await db.open();
+  db.persist();
+  state.shop = {
+    name: await db.getSetting('shopName', 'My Shop'),
+    phone: await db.getSetting('shopPhone', ''),
+    footer: await db.getSetting('footer', 'Thank you for shopping with us'),
+    ownerPin: await db.getSetting('ownerPin', ''),
+    cashierPin: await db.getSetting('cashierPin', ''),
+    device: await db.getSetting('device', null),
+    lowDefault: await db.getSetting('lowDefault', 5),
+  };
+  if (!state.shop.device) {
+    state.shop.device = Math.random().toString(36).slice(2, 4).toUpperCase();
+    await db.setSetting('device', state.shop.device);
+  }
+  await loadProducts();
+}
+export async function saveShop(patch) {
+  for (const [k, v] of Object.entries(patch)) { state.shop[k] = v; await db.setSetting(k === 'name' ? 'shopName' : k === 'phone' ? 'shopPhone' : k, v); }
+}
+
+// ---------- products ----------
+export async function loadProducts() {
+  state.products = (await db.all('products')).filter((p) => !p.deleted);
+  state.products.sort((a, b) => a.name.localeCompare(b.name));
+  state.byId = new Map(state.products.map((p) => [p.id, p]));
+}
+export async function saveProduct(p) {
+  p.name = String(p.name || '').trim();
+  if (!p.name) throw new Error('Name needed');
+  p.barcode = String(p.barcode || '').trim();
+  p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
+  p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
+  if (p.barcode) {
+    const dup = state.products.find((x) => x.barcode === p.barcode && x.id !== p.id);
+    if (dup) throw new Error('Barcode already used by ' + dup.name);
+  }
+  const isNew = !p.id;
+  await db.put('products', p);
+  if (isNew && p.stock > 0) await db.put('stockMoves', { pid: p.id, ts: Date.now(), qty: p.stock, type: 'opening', cost: p.cost });
+  await loadProducts();
+  return p;
+}
+export async function deleteProduct(id) {
+  const p = state.byId.get(id); if (!p) return;
+  p.deleted = true; await db.put('products', p); await loadProducts();
+}
+// Exact barcode -> product; digits-only query of 3+ -> every barcode ending in it; else name words.
+export function findProducts(q, limit = 30) {
+  q = String(q || '').trim().toLowerCase();
+  if (!q) return state.products.slice(0, limit);
+  const exact = state.products.find((p) => p.barcode && p.barcode.toLowerCase() === q);
+  if (exact) return [exact];
+  let out = [];
+  if (/^\d{3,}$/.test(q)) out = state.products.filter((p) => p.barcode && p.barcode.endsWith(q));
+  if (!out.length) {
+    const words = q.split(/\s+/);
+    out = state.products.filter((p) => words.every((w) => p.name.toLowerCase().includes(w) || (p.category || '').toLowerCase().includes(w) || (p.barcode || '').includes(w)));
+  }
+  return out.slice(0, limit);
+}
+export const lowStock = () => state.products.filter((p) => p.stock <= p.minStock);
+
+export async function receiveStock(pid, qty, cost, note = '') {
+  const p = state.byId.get(pid); if (!p) throw new Error('No such product');
+  qty = num(qty); if (qty <= 0) throw new Error('Quantity must be above 0');
+  const was = p.stock;
+  p.stock = was + qty;
+  if (num(cost) > 0) p.cost = num(cost);
+  await db.put('products', p);
+  await db.put('stockMoves', { pid, ts: Date.now(), qty, type: 'receive', cost: p.cost, note });
+  await loadProducts();
+  return { restocked: was <= 0, waiting: waitingFor(pid) };
+}
+export async function adjustStock(pid, newQty, note = 'stock take') {
+  const p = state.byId.get(pid); const d = num(newQty) - p.stock;
+  p.stock = num(newQty); await db.put('products', p);
+  await db.put('stockMoves', { pid, ts: Date.now(), qty: d, type: 'adjust', cost: p.cost, note });
+  await loadProducts();
+}
+
+// ---------- customers ----------
+export async function customerByPhone(phone) {
+  const n = normPhone(phone); if (!n) return null;
+  return (await db.byIndex('customers', 'phone', n))[0] || null;
+}
+export async function upsertCustomer({ phone, name, receipts, offers }) {
+  const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
+  let c = await customerByPhone(n);
+  if (!c) c = { phone: n, name: '', created: Date.now(), offers: false, optOut: false };
+  if (name) c.name = name.trim();
+  if (offers && !c.optOut) c.offers = true;
+  if (receipts) c.receipts = true;
+  await db.put('customers', c);
+  return c;
+}
+export async function customerBalance(cid) {
+  const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided);
+  const pays = await db.byIndex('payments', 'customerId', cid);
+  const owed = sales.reduce((a, s) => a + (s.pay.credit || 0), 0);
+  return owed - pays.reduce((a, p) => a + p.amount, 0);
+}
+export async function debtors() {
+  const cs = await db.all('customers'); const out = [];
+  for (const c of cs) { const b = await customerBalance(c.id); if (b > 0.5) out.push({ ...c, balance: b }); }
+  return out.sort((a, b) => (a.promise || 9e15) - (b.promise || 9e15));
+}
+export async function setPromise(cid, ts) {
+  const c = await db.get('customers', cid); c.promise = ts || null; c.nagCount = 0; c.lastNag = 0; await db.put('customers', c);
+}
+export async function creditPayment(cid, amount, mode, ref = '') {
+  amount = num(amount); if (amount <= 0) throw new Error('Amount must be above 0');
+  const bal = await customerBalance(cid);
+  await db.put('payments', { customerId: cid, ts: Date.now(), amount, mode, ref });
+  const c = await db.get('customers', cid);
+  const left = bal - amount;
+  if (left <= 0.5) { c.promise = null; await db.put('customers', c); }
+  return left;
+}
+
+// ---------- sales ----------
+export function cartTotals(items, discount = 0) {
+  const sub = items.reduce((a, i) => a + i.qty * i.price, 0);
+  const disc = Math.min(num(discount), sub);
+  return { sub, disc, total: sub - disc };
+}
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner' }) {
+  if (!items.length) throw new Error('Cart is empty');
+  const t = cartTotals(items, discount);
+  const paid = (pay.cash || 0) + (pay.mpesa || 0) + (pay.card || 0) + (pay.credit || 0);
+  if (Math.abs(paid - t.total) > 0.5) throw new Error('Payments do not add up to ' + ksh(t.total));
+  if (pay.credit > 0 && !customer) throw new Error('Credit needs the customer phone number');
+  let cust = null;
+  if (customer && customer.phone) cust = await upsertCustomer(customer);
+  const seq = (await db.getSetting('seq', 0)) + 1;
+  const d = new Date();
+  const no = state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(seq).padStart(4, '0');
+  const sale = {
+    no, ts: Date.now(), cashier,
+    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0 })),
+    sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, credit: pay.credit || 0 },
+    mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
+  };
+  await db.atomic(['sales', 'products', 'stockMoves', 'settings'], (h, stamp) => {
+    h.sales.put(stamp(sale));
+    h.settings.put({ key: 'seq', value: seq });
+    for (const i of items) {
+      const p = state.byId.get(i.pid); if (!p) continue;
+      p.stock = Math.round((p.stock - i.qty) * 1000) / 1000;
+      h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: sale.ts, qty: -i.qty, type: 'sale', cost: p.cost, ref: no }));
+    }
+  });
+  await loadProducts();
+  const low = items.map((i) => state.byId.get(i.pid)).filter((p) => p && p.stock <= p.minStock);
+  return { sale, low, customer: cust };
+}
+export async function voidSale(id, by = 'owner') {
+  const s = await db.get('sales', id); if (!s || s.voided) throw new Error('Already voided');
+  s.voided = true; s.voidedBy = by; s.voidedAt = Date.now();
+  await db.atomic(['sales', 'products', 'stockMoves'], (h, stamp) => {
+    h.sales.put(stamp(s));
+    for (const i of s.items) {
+      const p = state.byId.get(i.pid); if (!p) continue;
+      p.stock += i.qty; h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: i.qty, type: 'return', cost: p.cost, ref: s.no }));
+    }
+  });
+  await loadProducts();
+}
+export async function recentSales(n = 40) {
+  const a = (await db.all('sales')).sort((x, y) => y.ts - x.ts);
+  return a.slice(0, n);
+}
+
+// ---------- money / dashboard ----------
+export async function stats(from, to) {
+  const sales = (await db.range('sales', 'ts', from, to - 1)).filter((s) => !s.voided);
+  const pays = await db.range('payments', 'ts', from, to - 1);
+  const exps = await db.range('expenses', 'ts', from, to - 1);
+  const moves = await db.range('stockMoves', 'ts', from, to - 1);
+  const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0 }, expenses: 0, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
+  for (const s of sales) {
+    r.sales += s.total; r.cash += s.pay.cash; r.mpesa += s.pay.mpesa; r.card += s.pay.card; r.credit += s.pay.credit;
+    for (const i of s.items) { r.cogs += i.cost * i.qty; r.items += i.qty; const t = (r.top[i.name] ||= { qty: 0, amt: 0 }); t.qty += i.qty; t.amt += i.qty * i.price; }
+    const c = (r.cashier[s.cashier] ||= { count: 0, amt: 0 }); c.count++; c.amt += s.total;
+  }
+  for (const p of pays) r.collected[p.mode] = (r.collected[p.mode] || 0) + p.amount;
+  for (const e of exps) r.expenses += e.amount;
+  for (const m of moves) if (m.type === 'receive') r.stockBought += m.qty * m.cost;
+  r.moneyIn = r.cash + r.mpesa + r.card + r.collected.cash + r.collected.mpesa + r.collected.card;
+  r.moneyOut = r.expenses + r.stockBought;
+  r.profit = r.sales - r.cogs - r.expenses;
+  r.net = r.moneyIn - r.moneyOut;
+  return r;
+}
+export function periods() {
+  const t = startOfDay(); const d = new Date();
+  const mStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const lmStart = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
+  const yStart = new Date(d.getFullYear(), 0, 1).getTime();
+  const wStart = addDays(t, -((d.getDay() + 6) % 7));
+  return [
+    ['Today', t, addDays(t, 1)], ['Yesterday', addDays(t, -1), t], ['This week', wStart, addDays(t, 1)],
+    ['This month', mStart, addDays(t, 1)], ['Last month', lmStart, mStart], ['This year', yStart, addDays(t, 1)],
+  ];
+}
+export async function addExpense(e) {
+  e.amount = num(e.amount); if (e.amount <= 0) throw new Error('Amount needed');
+  e.ts = e.ts || Date.now(); return db.put('expenses', e);
+}
+
+// ---------- SMS outbox ----------
+export async function queueSms(phone, text, type, meta = {}) {
+  const n = normPhone(phone); if (!n) return null;
+  return db.put('outbox', { phone: n, text, type, ts: Date.now(), status: 'queued', ...meta });
+}
+export function receiptText(sale, balance) {
+  const lines = [state.shop.name + ' receipt ' + sale.no];
+  lines.push(sale.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name + ' ' + (i.qty * i.price)).join(', '));
+  if (sale.discount) lines.push('Discount ' + sale.discount);
+  lines.push('Total ' + ksh(sale.total));
+  const modes = [];
+  if (sale.pay.cash) modes.push('Cash ' + sale.pay.cash);
+  if (sale.pay.mpesa) modes.push('M-Pesa ' + sale.pay.mpesa + (sale.mpesaRef ? ' (' + sale.mpesaRef + ')' : ''));
+  if (sale.pay.card) modes.push('Card ' + sale.pay.card);
+  if (sale.pay.credit) modes.push('On credit ' + sale.pay.credit);
+  lines.push('Paid: ' + modes.join(', '));
+  if (balance > 0) lines.push('Your balance: ' + ksh(balance));
+  lines.push(state.shop.footer);
+  return lines.join('. ').replace(/\.\./g, '.');
+}
+export const STOP_NOTE = ' Reply STOP to opt out.';
+export async function outboxList() { return (await db.all('outbox')).sort((a, b) => b.ts - a.ts); }
+
+// Hand queued texts to the Android app (one at a time, paced there). No bridge = texts wait for manual send.
+export async function flushOutbox() {
+  const B = window.AndroidBridge; if (!B || !B.sendSms) return 0;
+  const q = (await db.byIndex('outbox', 'status', 'queued')).sort((a, b) => a.ts - b.ts).slice(0, 25);
+  for (const m of q) { m.status = 'sending'; await db.put('outbox', m); B.sendSms(m.id, m.phone, m.text); }
+  return q.length;
+}
+export async function smsResult(id, ok, err) {
+  const m = await db.get('outbox', id); if (!m) return;
+  m.status = ok ? 'sent' : 'failed'; m.err = err || ''; m.sentAt = Date.now(); await db.put('outbox', m);
+}
+export async function markOutbox(id, status) { const m = await db.get('outbox', id); m.status = status; await db.put('outbox', m); }
+export async function retryOutbox(id) { return markOutbox(id, 'queued'); }
+
+// ---------- credit reminders (called on open and every 30 min) ----------
+export async function creditReminders() {
+  const ds = await debtors(); let n = 0; const now = Date.now();
+  for (const c of ds) {
+    if (!c.promise || c.optOutCredit) continue;
+    const dayReached = startOfDay(now) >= startOfDay(c.promise);
+    const nags = c.nagCount || 0;
+    if (!dayReached || nags >= 6) continue;
+    if (nags > 0 && now - (c.lastNag || 0) < 3 * 86400000) continue;
+    const text = 'Hello' + (c.name ? ' ' + c.name.split(' ')[0] : '') + ', this is ' + state.shop.name + '. Your balance of ' + ksh(c.balance) + ' is due. Pay by M-Pesa and reply with the code, or visit us. Thank you.';
+    await queueSms(c.phone, text, 'credit', { customerId: c.id });
+    const rec = await db.get('customers', c.id); rec.lastNag = now; rec.nagCount = (rec.nagCount || 0) + 1; await db.put('customers', rec);
+    n++;
+  }
+  return n;
+}
+
+// ---------- waitlist ----------
+export const waitingFor = (pid) => state.waiters ? state.waiters.filter((w) => w.pid === pid && !w.notified) : [];
+export async function loadWaiters() { state.waiters = await db.all('waitlist'); }
+export async function addWaiter({ pid, phone, name }) {
+  const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
+  await db.put('waitlist', { pid, phone: n, name: name || '', ts: Date.now(), notified: false });
+  await loadWaiters();
+}
+export async function notifyWaiters(pid, text) {
+  const p = state.byId.get(pid); let n = 0;
+  for (const w of waitingFor(pid)) {
+    const msg = text || (state.shop.name + ': ' + (p ? p.name : 'the item you asked for') + ' is back in stock' + (p ? ' at ' + ksh(p.price) : '') + '. Come and get yours.');
+    await queueSms(w.phone, msg, 'waitlist'); w.notified = true; w.notifiedAt = Date.now(); await db.put('waitlist', w); n++;
+  }
+  await loadWaiters(); return n;
+}
+
+// ---------- campaigns (offers, restock, new arrivals) ----------
+export async function audience({ kind, pid, days = 30 }) {
+  const cs = (await db.all('customers')).filter((c) => c.offers && !c.optOut);
+  if (kind === 'all') return cs;
+  const sales = (await db.all('sales')).filter((s) => !s.voided);
+  const last = new Map(); const bought = new Set();
+  for (const s of sales) {
+    if (!s.customerId) continue;
+    last.set(s.customerId, Math.max(last.get(s.customerId) || 0, s.ts));
+    if (pid && s.items.some((i) => i.pid === pid)) bought.add(s.customerId);
+  }
+  if (kind === 'bought') return cs.filter((c) => bought.has(c.id));
+  if (kind === 'inactive') return cs.filter((c) => (last.get(c.id) || c.created) < Date.now() - days * 86400000);
+  if (kind === 'top') return cs.map((c) => ({ c, t: sales.filter((s) => s.customerId === c.id).reduce((a, s) => a + s.total, 0) })).sort((a, b) => b.t - a.t).slice(0, 20).map((x) => x.c);
+  return [];
+}
+export async function sendCampaign(list, text) {
+  let n = 0;
+  for (const c of list) { await queueSms(c.phone, text + STOP_NOTE, 'offer', { customerId: c.id }); n++; }
+  return n;
+}
+// An incoming reply of STOP opts the customer out of offers for good.
+export async function handleInboundSms(phone, text) {
+  if (!/^\s*stop\b/i.test(text)) return false;
+  const c = await customerByPhone(phone); if (!c) return false;
+  c.optOut = true; c.offers = false; await db.put('customers', c); return true;
+}
+
+// ---------- M-Pesa SMS feed ----------
+export async function ingestMpesa(text, ts = Date.now()) {
+  const m = parseMpesa(text); if (!m) return null;
+  if (await db.get('mpesa', m.code)) return null;
+  const rec = { id: m.code, ...m, ts, status: 'unmatched', updatedAt: ts, _dirty: 1 };
+  await db.put('mpesa', rec);
+  return rec;
+}
+export async function unmatchedMpesa(maxAgeH = 12) {
+  return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
+}
+export async function allMpesa() { return (await db.all('mpesa')).sort((a, b) => b.ts - a.ts); }
+export async function markMpesa(code, status, extra = {}) { const m = await db.get('mpesa', code); Object.assign(m, { status }, extra); await db.put('mpesa', m); }
+// Is this M-Pesa money probably a debtor paying? Match by phone first.
+export async function debtorForMpesa(m) {
+  if (!m.phone) return null;
+  const c = await customerByPhone(m.phone); if (!c) return null;
+  const b = await customerBalance(c.id); return b > 0.5 ? { ...c, balance: b } : null;
+}
+
+// ---------- roles ----------
+export const can = (what) => state.role === 'owner' || ['sell', 'scan', 'customers', 'receive'].includes(what);
+export function login(pin) {
+  const { ownerPin, cashierPin } = state.shop;
+  if (!ownerPin && !cashierPin) { state.role = 'owner'; return 'owner'; }
+  if (ownerPin && pin === ownerPin) { state.role = 'owner'; return 'owner'; }
+  if (cashierPin && pin === cashierPin) { state.role = 'cashier'; return 'cashier'; }
+  return null;
+}
+export { showPhone };
