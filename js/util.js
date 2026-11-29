@@ -124,3 +124,9 @@ export function validGtin(code) {
   d.reverse().forEach((v, i) => { sum += v * (i % 2 === 0 ? 3 : 1); });
   return (10 - (sum % 10)) % 10 === check;
 }
+
+// Opens a web page in the phone's browser (the Android app) or a new tab.
+export function openLink(url) {
+  try { if (window.AndroidBridge && AndroidBridge.openUrl) { AndroidBridge.openUrl(url); return; } } catch { /* fall through */ }
+  window.open(url, '_blank', 'noopener');
+}

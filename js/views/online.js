@@ -2,15 +2,15 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import * as Sync from '../sync.js';
-import { h, add, money, toast, dateStr, timeStr, showPhone } from '../util.js';
+import { h, add, money, toast, dateStr, timeStr, showPhone, openLink } from '../util.js';
 import { modal, field, inp, sel, confirmBox, settingsLink } from '../ui.js';
 
 const call = (path, body) => Sync.api(path, body || {});
 
 export async function publishShop() {
   const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
-  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '' }));
-  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', items });
+  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '', featured: p.featured === true }));
+  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', whatsapp: o.whatsapp || '', items });
   await db.setSetting('onlineUrl', r.url);
   // photos: only the ones that changed since the last publish, one small request each
   const sent = (await db.getSetting('onlinePhotos', {})) || {};
@@ -46,6 +46,7 @@ export async function refreshPlan() {
   try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
 }
 
+const normWa = (v) => { const d = String(v || '').replace(/[^\d]/g, ''); return d.startsWith('0') ? '254' + d.slice(1) : d; };
 export async function onlinePanel() {
   const box = h('div', {});
   const redraw = () => box.parentNode.parentNode.refresh();
@@ -55,23 +56,29 @@ export async function onlinePanel() {
     const code = inp({ placeholder: 'E-commerce code DUKA-XXXX-XXXX' });
     add(box, h('div', { class: 'card' }, h('h4', {}, 'Online shop (paid plan)'),
       h('p', {}, 'Give customers a page where they see what you have in stock, choose items and send you an order. You get the order here, confirm it by SMS and turn it into a sale in one tap. Stock on the page follows your real stock.'),
+      h('p', {}, h('button', { class: 'link', type: 'button', onclick: () => openLink(Sync.url().replace(/\/$/, '') + '/') }, 'See what the plan includes and how to subscribe')),
       field('E-commerce activation code', code), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await Sync.renew(code.value); toast('Online shop plan is on'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Activate'))));
     return box;
   }
   const cfg = (await db.getSetting('onlineCfg', {})) || {}; const url = await db.getSetting('onlineUrl', '');
-  const f = { open: inp({ type: 'checkbox', checked: cfg.open !== false }), note: inp({ value: cfg.note || '', placeholder: 'e.g. Order before 4pm for same day delivery' }), delivery: inp({ value: cfg.delivery || '', placeholder: 'e.g. Delivery KSh 150 within town' }) };
+  const f = { wa: inp({ value: cfg.whatsapp || '', inputmode: 'tel', placeholder: 'WhatsApp number, e.g. 0712 345 678' }), open: inp({ type: 'checkbox', checked: cfg.open !== false }), note: inp({ value: cfg.note || '', placeholder: 'e.g. Order before 4pm for same day delivery' }), delivery: inp({ value: cfg.delivery || '', placeholder: 'e.g. Delivery KSh 150 within town' }) };
   const link = h('div', { class: 'hubbox' }, url ? h('a', { href: url, target: '_blank', rel: 'noopener' }, url) : 'Not published yet');
   add(box, h('div', { class: 'card' }, h('h4', {}, 'Your online shop'), link,
-    h('label', { class: 'chk' }, f.open, h('span', {}, 'Taking orders now')), field('Note shown on the page', f.note), field('Delivery information', f.delivery),
+    h('label', { class: 'chk' }, f.open, h('span', {}, 'Taking orders now')), field('Your WhatsApp number (shows an "Order on WhatsApp" button)', f.wa), field('Note shown on the page', f.note), field('Delivery information', f.delivery),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await db.setSetting('onlineCfg', { open: f.open.checked, note: f.note.value, delivery: f.delivery.value }); const r = await publishShop(); toast('Published ' + r.count + ' products'); redraw(); } catch (er) { toast(er.message, 4500); e.target.disabled = false; } } }, 'Publish now'),
+      h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await db.setSetting('onlineCfg', { open: f.open.checked, note: f.note.value, delivery: f.delivery.value, whatsapp: normWa(f.wa.value) }); const r = await publishShop(); toast('Published ' + r.count + ' products'); redraw(); } catch (er) { toast(er.message, 4500); e.target.disabled = false; } } }, 'Publish now'),
       url ? h('a', { class: 'btn ghost', href: 'https://wa.me/?text=' + encodeURIComponent('Order from ' + C.S.shop.name + ' online: ' + url), target: '_blank', rel: 'noopener' }, 'Share on WhatsApp') : null,
       h('button', { class: 'btn ghost', onclick: () => chooser() }, 'Choose products')),
+    url ? h('div', { class: 'hubbox' }, h('b', {}, 'Product feeds (Google Shopping, Facebook and Instagram)'), h('div', {}, 'Google: ' + url + '/feed.xml'), h('div', {}, 'Facebook / Instagram: ' + url + '/feed.csv'), h('small', {}, 'In Google Merchant Center or Meta Commerce Manager add this link as a scheduled feed. They then pick up your products, prices and stock by themselves. Only products with a photo are included.')) : null,
     h('small', {}, 'Only items with a price and stock above 0 show on the page. Tap Publish after you change stock or prices; it also updates when the till syncs.')));
 
   function chooser() {
-    const list = h('div', {}, C.S.products.slice(0, 400).map((p) => { const cb = inp({ type: 'checkbox', checked: p.online !== false }); cb.onchange = async () => { p.online = cb.checked; await db.put('products', p); }; return h('label', { class: 'chk' }, cb, h('span', {}, p.name + ' · ' + money(p.price))); }));
-    modal('Products on the online shop', h('div', {}, h('small', {}, 'Untick what you do not want customers to see.'), list));
+    const list = h('div', {}, C.S.products.slice(0, 400).map((p) => {
+      const cb = inp({ type: 'checkbox', checked: p.online !== false }); cb.onchange = async () => { p.online = cb.checked; await db.put('products', p); };
+      const star = inp({ type: 'checkbox', checked: p.featured === true }); star.onchange = async () => { p.featured = star.checked; await db.put('products', p); };
+      return h('div', { class: 'chooserow' }, h('label', { class: 'chk' }, cb, h('span', {}, p.name + ' · ' + money(p.price))), h('label', { class: 'chk star' }, star, h('span', {}, 'Featured')));
+    }));
+    modal('Products on the online shop', h('div', {}, h('small', {}, 'Tick what customers can see. Tick Featured for the products you want at the top of your shop, like the deals shown first on Jumia.'), list));
   }
 
   const orders = h('div', {}); add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Orders'), h('button', { class: 'btn sm ghost', onclick: async () => { try { const n = await pullOrders(); toast(n ? n + ' new order(s)' : 'No new orders'); } catch (e) { toast(e.message, 4000); } redraw(); } }, 'Check now')), orders);

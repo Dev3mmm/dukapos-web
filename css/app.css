@@ -207,3 +207,4 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 
 .badge.amber{background:#d99a1d}.bell{background:#fff;color:#0b6b3a;border:0;border-radius:99px;min-width:2em;height:2em;font-weight:700;cursor:pointer;margin-right:.3em}.bell.red{background:#c62828;color:#fff}.bell.amber{background:#d99a1d;color:#fff}
 .alrt{display:flex;justify-content:space-between;align-items:center;gap:.6em;padding:.6em .7em;border-radius:.6em;margin-bottom:.4em;background:#fff3cd;border-left:5px solid #d99a1d}.alrt.red{background:#fde3e3;border-color:#c62828}.alrt small{display:block;color:#5b6b63}
+.chooserow{display:flex;justify-content:space-between;gap:.6em;align-items:center;border-bottom:1px solid #eef1ef;padding:.25em 0}.chk.star{color:#b26a00;white-space:nowrap}

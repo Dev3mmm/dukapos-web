@@ -2,6 +2,7 @@ import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, download, isoDate, printReceipt } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox, askPin, settingsLink } from '../ui.js';
+import { openLink } from '../util.js';
 import { receiptHtml, showReceipt, doPrint } from './sell.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
@@ -130,7 +131,7 @@ function cloudCard() {
   const urlIn = inp({ value: Sync.url(), placeholder: 'https://… (cloud address)' });
   if (!st.linked) {
     const code = inp({ placeholder: 'Activation code DUKA-XXXX-XXXX' }); const key = inp({ placeholder: 'Shop key from your other device' });
-    card.append(h('p', {}, 'Keeps a safe copy of the shop in the cloud and lets the owner watch sales from their own phone. The till keeps working offline even if you never connect.'),
+    card.append(h('p', {}, h('button', { class: 'link', type: 'button', onclick: () => openLink(Sync.url().replace(/\/$/, '') + '/') }, 'Open me to see the plans, what you pay for, and how to subscribe')), h('p', {}, 'Keeps a safe copy of the shop in the cloud and lets the owner watch sales from their own phone. The till keeps working offline even if you never connect.'),
       field('Cloud address', urlIn), field('Activation code', code),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await Sync.activate(urlIn.value.trim(), code.value, C.S.shop.name); toast('Cloud sync is on'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Activate'),),
       h('hr'), h('p', {}, 'Already have it on another device? Enter that shop key:'), field('Shop key', key),
