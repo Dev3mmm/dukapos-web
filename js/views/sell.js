@@ -20,16 +20,34 @@ export function render() {
   const lastAdded = [];
   const undoLast = () => {
     const l = lastAdded.pop(); if (!l) return 'Nothing to undo';
-    const idx = cart.findIndex((x) => x.pid === l.pid); if (idx < 0) return 'Already removed';
-    cart[idx].qty -= l.qty; const nm = cart[idx].name; if (cart[idx].qty <= 0) cart.splice(idx, 1); drawCart(); return 'Removed ' + nm;
+    const idx = cart.findIndex((x) => x.pid === l.pid && (x.mult || 1) === (l.mult || 1)); if (idx < 0) return 'Already removed';
+    cart[idx].qty = Math.round((cart[idx].qty - l.qty) * 1000) / 1000; const nm = cart[idx].name; if (cart[idx].qty <= 0) cart.splice(idx, 1); drawCart(); return 'Removed ' + nm;
   };
-  const addProduct = (p, qty = 1) => {
-    lastAdded.push({ pid: p.id, qty }); if (lastAdded.length > 30) lastAdded.shift();
-    const line = cart.find((l) => l.pid === p.id);
-    if (line) line.qty += qty;
-    else cart.push({ pid: p.id, name: p.name, price: p.price, cost: p.cost, qty, unit: p.unit, vat: p.vat || 'B' });
+  // o = { mult, price, name, unit } for a pack (one bag = 25 units of stock). Lines are told apart by product AND pack.
+  const addProduct = (p, qty = 1, o = {}) => {
+    const mult = o.mult || 1;
+    lastAdded.push({ pid: p.id, qty, mult }); if (lastAdded.length > 30) lastAdded.shift();
+    const line = cart.find((l) => l.pid === p.id && (l.mult || 1) === mult);
+    if (line) line.qty = Math.round((line.qty + qty) * 1000) / 1000;
+    else cart.push({ pid: p.id, name: o.name || p.name, price: o.price != null ? o.price : p.price, cost: (p.cost || 0) * mult, qty, unit: o.unit || p.unit, vat: p.vat || 'B', ...(mult !== 1 ? { mult } : {}) });
     drawCart();
   };
+  // Items sold by weight/length, or also as a pack (cement bag, carton): ask how much before adding.
+  const choose = (p) => { if (p.sellBy === 'weight' || p.alt) { askAmount(p); return 'Type how much ' + p.name + ' the customer wants'; } addProduct(p); return 'Added ' + p.name; };
+  function askAmount(p) {
+    const u = p.unit && p.unit !== 'pcs' ? p.unit : 'units';
+    const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many ' + u }); const money$ = inp({ type: 'number', inputmode: 'decimal', placeholder: 'or amount in KSh' });
+    const live = h('b', {}, '');
+    const calc = () => { const q = num(qty.value) || (num(money$.value) > 0 && p.price > 0 ? num(money$.value) / p.price : 0); live.textContent = q > 0 ? (Math.round(q * 1000) / 1000) + ' ' + u + ' = ' + money(Math.round(q * p.price * 100) / 100) : ''; return q; };
+    qty.addEventListener('input', () => { money$.value = ''; calc(); }); money$.addEventListener('input', () => { qty.value = ''; calc(); });
+    const addIt = () => { const q = Math.round(calc() * 1000) / 1000; if (!(q > 0)) return toast('Type how much'); close(); addProduct(p, q); };
+    const packN = p.alt ? inp({ type: 'number', inputmode: 'decimal', value: 1 }) : null;
+    const close = modal(p.name + ' · ' + money(p.price) + ' per ' + (p.unit || 'unit'), h('div', {},
+      p.sellBy === 'weight' || !p.alt ? h('div', {}, h('div', { class: 'chips' }, [0.25, 0.5, 1, 2, 5].map((v) => h('button', { class: 'btn sm ghost', onclick: () => { qty.value = v; money$.value = ''; calc(); } }, v + ' ' + u))), field('How much (' + u + ')', qty), field('Or customer pays this much (KSh)', money$), h('div', {}, live), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: addIt }, 'Add'))) : null,
+      p.alt ? h('div', { class: 'packbox' }, h('b', {}, 'Sell as ' + p.alt.name + ' (' + p.alt.qty + ' ' + u + ', ' + money(p.alt.price) + ' each)'), field('How many ' + p.alt.name + 's', packN),
+        h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { const n = num(packN.value); if (!(n > 0)) return toast('Type how many'); close(); addProduct(p, n, { mult: p.alt.qty, price: p.alt.price, name: p.name + ' (' + p.alt.name + ')', unit: p.alt.name }); } }, 'Add ' + p.alt.name + 's'))) : null));
+    setTimeout(() => qty.focus(), 80);
+  }
   let freq = [];
   const loadFrequent = async () => { freq = await C.frequent(12); if (!search.value.trim()) showResults(); };
   const showResults = () => {
@@ -50,12 +68,12 @@ export function render() {
         h('button', { class: 'btn ghost', onclick: () => { close(); addProduct(p); } }, t('Sell anyway')),
         h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
   }
-  const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : addProduct(p)) },
-    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left')));
+  const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
+    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left') + (p.sellBy === 'weight' ? ' · by weight' : '')));
 
   // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
   const pickFound = (p, code) => {
-    addProduct(p);
+    choose(p);
     if (code && !p.barcode) { p.barcode = code; C.saveProduct(p).catch(() => { p.barcode = ''; }); return 'Added ' + p.name + '. Barcode saved, it scans next time.'; }
     return 'Added ' + p.name + (code ? ' (it already has a different barcode saved)' : '');
   };
@@ -66,7 +84,7 @@ export function render() {
   };
   const fromCode = (code) => {
     const hit = C.findProducts(code, 5);
-    if (hit.length === 1) { addProduct(hit[0]); return 'Added ' + hit[0].name; }
+    if (hit.length === 1) return choose(hit[0]);
     if (!hit.length) return { msg: C.can('edit') ? 'Not in the system: ' + code + '. Fill in the name and price below, or pick an existing product.' : 'Not in the system: ' + code + '. Ask the owner to add it, or pick an existing product below.', unknown: true };
     search.value = code; showResults(); return hit.length + ' matches, choose from the list';
   };
@@ -74,7 +92,7 @@ export function render() {
   search.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const hit = C.findProducts(search.value, 5);
-    if (hit.length === 1) { addProduct(hit[0]); search.value = ''; showResults(); }
+    if (hit.length === 1) { choose(hit[0]); search.value = ''; showResults(); }
   });
 
   function customItem(name = '') {

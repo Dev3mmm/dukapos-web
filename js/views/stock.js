@@ -69,6 +69,10 @@ export function render() {
       vat: sel(Object.entries(C.VAT_NAMES), p.vat || 'B'),
       supplier: sel([['', 'No supplier']].concat(C.S.suppliers.map((x) => [x.id, x.name])), p.supplierId || ''),
       reorder: inp({ type: 'number', inputmode: 'decimal', value: p.reorderQty || '', placeholder: 'e.g. 24' }),
+      sellBy: sel([['', 'By the piece (1, 2, 3...)'], ['weight', 'By weight or length (customer says how much)']], p.sellBy || ''),
+      packName: inp({ value: p.alt ? p.alt.name : '', placeholder: 'e.g. bag, carton, roll' }),
+      packQty: inp({ type: 'number', inputmode: 'decimal', value: p.alt ? p.alt.qty : '', placeholder: 'units in one pack, e.g. 25' }),
+      packPrice: inp({ type: 'number', inputmode: 'decimal', value: p.alt ? p.alt.price : '', placeholder: 'price of one pack' }),
     };
     const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
     const sugg = h('div', { class: 'bcnote', hidden: true });
@@ -104,7 +108,8 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value });
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value,
+          alt: f.packName.value.trim() && num(f.packQty.value) > 0 && num(f.packPrice.value) > 0 ? { name: f.packName.value.trim(), qty: num(f.packQty.value), price: num(f.packPrice.value) } : null });
         if (!p.id) p.stock = f.stock.value;
         await C.saveProduct(p); close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
@@ -113,6 +118,8 @@ export function render() {
       field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
+      field('How you sell it', f.sellBy, 'Weight or length: the seller types how much (2.5 kg, 3 metres, or "KSh 500 worth"). Price above is then per unit.'),
+      h('details', {}, h('summary', {}, 'Also sold as a pack (optional)'), h('p', {}, 'For example nails: price per kg above, plus a 25 kg bag. Stock is always counted in the unit above.'), h('div', { class: 'grid2' }, field('Pack name', f.packName), field('Units in one pack', f.packQty)), field('Price of one pack', f.packPrice)),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
       field('Supplier', f.supplier), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { f.supplier.append(h('option', { value: sv.id }, sv.name)); f.supplier.value = sv.id; }) }, '+ New supplier')), field('Order this many when low', f.reorder, 'Used when you text the supplier'),
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,

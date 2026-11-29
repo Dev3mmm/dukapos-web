@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr, validGtin } from './util.js';
 import { setLang } from './i18n.js';
 
-const state = { products: [], byId: new Map(), role: null, shop: {}, suppliers: [] };
+const state = { products: [], byId: new Map(), role: null, user: null, shop: {}, suppliers: [], staff: [] };
 export const S = state;
 
 export async function boot() {
@@ -34,10 +34,45 @@ export async function boot() {
   }
   await loadProducts();
   await loadSuppliers();
+  await loadStaff();
+}
+// Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
+const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang'];
+const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
+export async function applyConfig(rec) {
+  for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); }
 }
 export async function saveShop(patch) {
-  for (const [k, v] of Object.entries(patch)) { state.shop[k] = v; await db.setSetting(k === 'name' ? 'shopName' : k === 'phone' ? 'shopPhone' : k, v); }
+  let shared = false;
+  for (const [k, v] of Object.entries(patch)) { state.shop[k] = v; await db.setSetting(k === 'name' ? 'shopName' : k === 'phone' ? 'shopPhone' : k, v); if (CFG_KEYS.includes(k)) shared = true; }
+  if (shared) { const rec = { id: 'shop' }; for (const k of CFG_KEYS) rec[k] = state.shop[k]; await db.put('config', rec); }
 }
+export async function loadStaff() { state.staff = (await db.all('staff')).filter((x) => !x.deleted).sort((a, b) => a.name.localeCompare(b.name)); }
+export async function saveStaff(m) {
+  m.name = String(m.name || '').trim(); m.pin = String(m.pin || '').trim();
+  if (!m.name) throw new Error('Name needed');
+  if (!/^\d{4,8}$/.test(m.pin)) throw new Error('PIN must be 4 to 8 digits');
+  if (m.pin === state.shop.ownerPin || m.pin === state.shop.cashierPin || state.staff.some((x) => x.pin === m.pin && x.id !== m.id)) throw new Error('Another person already uses that PIN');
+  await db.put('staff', m); await loadStaff(); return m;
+}
+export async function deleteStaff(id) { const m = await db.get('staff', id); if (!m) return; m.deleted = true; await db.put('staff', m); await loadStaff(); }
+export const myId = () => (state.user ? state.user.id : state.role === 'owner' ? 'owner' : 'cashier');
+export const myName = () => (state.user ? state.user.name : state.role === 'owner' ? 'Owner' : 'Cashier');
+// ---------- messages between the owner and each seller (travel with sync, work over the shop hub or the cloud) ----------
+export async function sendMessage(to, text) {
+  text = String(text || '').trim().slice(0, 500); if (!text) throw new Error('Type a message');
+  await db.put('messages', { from: myId(), fromName: myName(), to, text, ts: Date.now() });
+  await markSeen();
+}
+export async function inbox() {
+  const me = myId(); const all = (await db.all('messages')).filter((m) => !m.deleted);
+  return all.filter((m) => m.from === me || m.to === 'all' || m.to === me || (me === 'owner')).sort((a, b) => a.ts - b.ts);
+}
+export async function unreadCount() {
+  const seen = await db.getSetting('msgSeen:' + myId(), 0); const me = myId();
+  return (await inbox()).filter((m) => m.from !== me && m.ts > seen).length;
+}
+export const markSeen = () => db.setSetting('msgSeen:' + myId(), Date.now());
 
 // ---------- products ----------
 export async function loadProducts() {
@@ -167,9 +202,19 @@ export async function customerBalance(cid) {
   const taken = sales.reduce((a, s) => a + (s.returns || []).filter((r) => r.mode === 'credit').reduce((b, r) => b + r.amount, 0), 0);
   return owed - taken - pays.reduce((a, p) => a + p.amount, 0);
 }
+// Who gave this customer credit last, and the full credit story (sales on credit and payments) for the owner.
+async function lastCreditBy(cid) {
+  const cr = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0).sort((a, b) => b.ts - a.ts);
+  return cr.length ? cr[0].cashier || '' : '';
+}
+export async function creditStory(cid) {
+  const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0);
+  const pays = await db.byIndex('payments', 'customerId', cid);
+  return [...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
+}
 export async function debtors() {
   const cs = await db.all('customers'); const out = [];
-  for (const c of cs) { const b = await customerBalance(c.id); if (b > 0.5) out.push({ ...c, balance: b }); }
+  for (const c of cs) { const b = await customerBalance(c.id); if (b > 0.5) out.push({ ...c, balance: b, by: await lastCreditBy(c.id) }); }
   return out.sort((a, b) => (a.promise || 9e15) - (b.promise || 9e15));
 }
 export async function setPromise(cid, ts) {
@@ -203,8 +248,8 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const d = new Date();
   const no = state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(seq).padStart(4, '0');
   const sale = {
-    no, ts: Date.now(), cashier,
-    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B' })),
+    no, ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
+    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}) })),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, credit: pay.credit || 0 },
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
   };
@@ -214,9 +259,9 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     h.settings.put({ key: 'seq', value: seq });
     for (const i of items) {
       const p = state.byId.get(i.pid); if (!p) continue;
-      p.stock = Math.round((p.stock - i.qty) * 1000) / 1000;
+      const out = i.qty * (i.mult || 1); p.stock = Math.round((p.stock - out) * 1000) / 1000;
       h.products.put(stamp(p));
-      h.stockMoves.put(stamp({ pid: p.id, ts: sale.ts, qty: -i.qty, type: 'sale', cost: p.cost, ref: no }));
+      h.stockMoves.put(stamp({ pid: p.id, ts: sale.ts, qty: -out, type: 'sale', cost: p.cost, ref: no }));
     }
   });
   if (pay.credit > 0 && cust) {
@@ -234,8 +279,8 @@ export async function voidSale(id, by = 'owner') {
     h.sales.put(stamp(s));
     for (const i of s.items) {
       const p = state.byId.get(i.pid); if (!p) continue;
-      p.stock += i.qty; h.products.put(stamp(p));
-      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: i.qty, type: 'return', cost: p.cost, ref: s.no }));
+      const back = i.qty * (i.mult || 1); p.stock += back; h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: back, type: 'return', cost: p.cost, ref: s.no }));
     }
   });
   await loadProducts();
@@ -250,7 +295,7 @@ export async function returnItems(saleId, picks, mode = 'cash', by = 'owner') {
     const left = line.qty - returnedQty(s, i); const q = num(qty);
     if (q > left + 1e-9) throw new Error('Only ' + left + ' left to return on ' + line.name);
     if (q <= 0) continue;
-    items.push({ i, pid: line.pid, name: line.name, qty: q, price: line.price, cost: line.cost || 0 }); amount += q * line.price * f;
+    items.push({ i, pid: line.pid, mult: line.mult || 1, name: line.name, qty: q, price: line.price, cost: line.cost || 0 }); amount += q * line.price * f;
   }
   if (!items.length) throw new Error('Nothing left to return on those items');
   amount = Math.round(amount * 100) / 100;
@@ -259,8 +304,8 @@ export async function returnItems(saleId, picks, mode = 'cash', by = 'owner') {
     h.sales.put(stamp(s));
     for (const it of items) {
       const p = it.pid && state.byId.get(it.pid); if (!p) continue;
-      p.stock += it.qty; h.products.put(stamp(p));
-      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: it.qty, type: 'return', cost: p.cost, ref: s.no }));
+      const back = it.qty * (it.mult || 1); p.stock += back; h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: back, type: 'return', cost: p.cost, ref: s.no }));
     }
   });
   await loadProducts();
@@ -281,7 +326,7 @@ export async function stats(from, to) {
   for (const s of sales) {
     r.sales += s.total; r.cash += s.pay.cash; r.mpesa += s.pay.mpesa; r.card += s.pay.card; r.credit += s.pay.credit;
     for (const i of s.items) { r.cogs += i.cost * i.qty; r.items += i.qty; const t = (r.top[i.name] ||= { qty: 0, amt: 0 }); t.qty += i.qty; t.amt += i.qty * i.price; }
-    const c = (r.cashier[s.cashier] ||= { count: 0, amt: 0 }); c.count++; c.amt += s.total;
+    const c = (r.cashier[s.cashierId || s.cashier] ||= { name: s.cashier, count: 0, amt: 0, credit: 0 }); c.count++; c.amt += s.total; c.credit += s.pay.credit || 0;
     for (const rt of s.returns || []) {
       r.sales -= rt.amount;
       for (const it of rt.items) { r.cogs -= it.cost * it.qty; r.items -= it.qty; const t = r.top[it.name]; if (t) { t.qty -= it.qty; t.amt -= it.qty * it.price; } }
@@ -527,9 +572,11 @@ export async function debtorForMpesa(m) {
 // ---------- roles ----------
 export const can = (what) => state.role === 'owner' || ['sell', 'scan', 'customers', 'receive'].includes(what);
 export function login(pin) {
-  const { ownerPin, cashierPin } = state.shop;
-  if (!ownerPin && !cashierPin) { state.role = 'owner'; return 'owner'; }
+  const { ownerPin, cashierPin } = state.shop; state.user = null;
+  if (!ownerPin && !cashierPin && !state.staff.length) { state.role = 'owner'; return 'owner'; }
   if (ownerPin && pin === ownerPin) { state.role = 'owner'; return 'owner'; }
+  const m = state.staff.find((x) => x.pin === pin);
+  if (m) { state.role = 'cashier'; state.user = { id: m.id, name: m.name }; return 'cashier'; }
   if (cashierPin && pin === cashierPin) { state.role = 'cashier'; return 'cashier'; }
   return null;
 }

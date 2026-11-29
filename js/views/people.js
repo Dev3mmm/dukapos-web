@@ -25,10 +25,11 @@ async function creditPanel() {
         h('button', { class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'No')))),
     h('div', { class: 'statline' }, h('span', {}, ds.length + ' owing'), h('b', {}, 'Total owed ' + money(total))),
     ds.length ? ds.map((d) => { const sch = C.creditSchedule(d); return h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + ' · ' + sch.text)),
+      h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + ' · ' + sch.text + (d.by ? ' · given by ' + d.by : ''))),
       h('div', { class: 'pnum' }, h('b', { class: sch.overdue ? 'bad' : '' }, money(d.balance))),
       h('div', { class: 'pact' },
         h('button', { class: 'btn sm', onclick: () => payModal(d, box) }, t('Got paid')),
+        h('button', { class: 'btn sm ghost', onclick: () => story(d) }, 'Details'),
         h('button', { class: 'btn sm ghost', onclick: () => dateModal(d, box) }, t('Date')),
         h('button', { class: 'btn sm ghost', onclick: async () => { await C.sendCreditReminder(d); C.flushOutbox(); toast('Reminder queued'); box.parentNode.parentNode.refresh(); } }, t('Remind')),
         h('button', { class: 'btn sm ghost' + (d.remindersOff ? '' : ' danger'), onclick: async () => {
@@ -36,6 +37,11 @@ async function creditPanel() {
           await C.setRemindersOff(d.id, !d.remindersOff, 'owner'); box.parentNode.parentNode.refresh();
         } }, d.remindersOff ? 'Resume texts' : 'Stop texts'))); }) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
   return box;
+}
+async function story(d) {
+  const ev = await C.creditStory(d.id);
+  modal((d.name || showPhone(d.phone)) + ' owes ' + money(d.balance), h('div', {}, ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'credit' ? 'Took on credit' + (e.no ? ' · ' + e.no : '') : 'Paid (' + e.by + ')'),
+    h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.kind === 'credit' ? ' · given by ' + e.by + ' · ' + e.text.slice(0, 80) : e.text ? ' · ' + e.text : ''))), h('div', { class: 'pnum' }, h('b', { class: e.kind === 'credit' ? 'bad' : 'ok' }, (e.kind === 'credit' ? '+' : '-') + money(e.amount))))) : h('div', { class: 'empty' }, 'Nothing recorded')));
 }
 function payModal(d, box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')]], 'cash'); const ref = inp({ placeholder: 'M-Pesa code (optional)' });

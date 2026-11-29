@@ -1,5 +1,6 @@
 import { offerUpdate } from './update.js';
 import { syncCatalog } from './catalog.js';
+import { mailBadge } from './views/team.js';
 import * as C from './core.js';
 import * as Sync from './sync.js';
 import { t } from './i18n.js';
@@ -32,7 +33,8 @@ function shell() {
   const net = h('span', { id: 'net', class: 'net' });
   const upd = () => {
     const s = Sync.status();
-    if (s.linked) { net.textContent = s.error ? 'cloud: ' + (navigator.onLine ? 'problem' : 'offline') : s.running ? 'syncing...' : s.last ? 'synced ' + new Date(s.last).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : 'cloud'; net.className = 'net ' + (s.error ? 'off' : 'on'); net.title = s.error || ''; }
+    if (s.hubLinked && !s.linked) { net.textContent = s.hubError ? 'hub: not reachable' : s.running ? 'syncing...' : s.hubLast ? 'hub synced ' + new Date(s.hubLast).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : 'hub'; net.className = 'net ' + (s.hubError ? 'off' : 'on'); net.title = s.hubError || ''; }
+    else if (s.linked) { net.textContent = s.error ? 'cloud: ' + (navigator.onLine ? 'problem' : 'offline') : s.running ? 'syncing...' : s.last ? 'synced ' + new Date(s.last).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : 'cloud'; net.className = 'net ' + (s.error ? 'off' : 'on'); net.title = s.error || ''; }
     else { net.textContent = navigator.onLine ? 'online' : 'offline'; net.className = 'net ' + (navigator.onLine ? 'on' : 'off'); }
   };
   Sync.onStatus(upd);
@@ -41,7 +43,7 @@ function shell() {
   if (deferredInstall) inst.hidden = false;
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; inst.hidden = false; });
   app.replaceChildren(
-    h('header', { class: 'top' }, h('b', { class: 'brand' }, C.S.shop.name), h('span', { class: 'role' }, C.S.role), net, inst,
+    h('header', { class: 'top' }, h('b', { class: 'brand' }, C.S.shop.name), h('span', { class: 'role' }, C.S.user ? C.S.user.name : C.S.role), net, inst,
       h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
     h('main', { id: 'main' }), nav,
     h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm'));
@@ -81,10 +83,10 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
-  offerUpdate(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
+  offerUpdate(); mailBadge(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
-  if (Sync.status().linked) {
-    Sync.start(() => { if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
+  if (Sync.status().anyLinked) {
+    Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
     addEventListener('dukadirty', () => Sync.nudge());
   }
   const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); } catch (e) { console.warn(e); } };
@@ -100,5 +102,5 @@ window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, t
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; const b = $('#install'); if (b) b.hidden = false; });
   if ('serviceWorker' in navigator && !window.AndroidBridge) navigator.serviceWorker.register('sw.js').catch(() => {});
   await C.boot();
-  if (!C.S.shop.ownerPin && !C.S.shop.cashierPin) { C.login(''); start(); } else loginScreen();
+  if (!C.S.shop.ownerPin && !C.S.shop.cashierPin && !C.S.staff.length) { C.login(''); start(); } else loginScreen();
 })();

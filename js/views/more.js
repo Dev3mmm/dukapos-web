@@ -7,14 +7,17 @@ import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 import * as esc from '../escpos.js';
 import { checkUpdate, downloadUpdate } from '../update.js';
+import { teamPanel, messagesPanel, hubCard } from './team.js';
 window.__esc = esc;
 
 export function render(start) {
   const panels = [
     ['sales', t('Sales'), salesPanel],
     ['expenses', t('Expenses'), expensesPanel],
+    ['messages', t('Messages'), messagesPanel],
     ['outbox', t('SMS outbox'), outboxPanel],
   ];
+  if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel]);
   if (C.can('settings')) panels.push(['settings', t('Settings'), settingsPanel]);
   return subtabs(panels, start);
 }
@@ -109,6 +112,7 @@ async function settingsPanel() {
       h('h4', {}, 'Staff PINs'), h('div', { class: 'grid2' }, field('Owner PIN', f.op, 'Sees money, costs, settings'), field('Cashier PIN', f.cp, 'Can sell, scan, receive stock, take credit payments')),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), credGap: Math.max(1, Number(f.gap.value) || 2), shareNames: f.share.checked, payInfo: f.pay.value.trim(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
     cloudCard(),
+    hubCard(),
     stkCard(),
     h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),

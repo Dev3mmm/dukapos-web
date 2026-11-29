@@ -4,27 +4,56 @@
 import * as db from './db.js';
 import * as C from './core.js';
 
-export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers'];
+export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config'];
 export const DEFAULT_URL = 'https://dukapos-sync.mtandaokonnect.workers.dev';
-const state = { cfg: null, running: false, last: 0, error: '', timer: null, listeners: [] };
-export const status = () => ({ linked: !!(state.cfg && state.cfg.key), last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
+const state = { cfg: null, hub: null, hubError: '', hubLast: 0, running: false, last: 0, error: '', timer: null, listeners: [] };
+export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked: !!(state.hub && state.hub.url), anyLinked: !!((state.cfg && state.cfg.key) || (state.hub && state.hub.url)), hubError: state.hubError, hubLast: state.hubLast, hubUrl: state.hub && state.hub.url, last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
 export const onStatus = (fn) => state.listeners.push(fn);
 const emit = () => state.listeners.forEach((f) => { try { f(status()); } catch { /* ignore */ } });
 
 export async function load() {
   state.cfg = await db.getSetting('cloud', null);
+  state.hub = await db.getSetting('hub', null);
   if (state.cfg && state.cfg.last) state.last = state.cfg.last;
   return state.cfg;
 }
 async function save() { await db.setSetting('cloud', { ...state.cfg, last: state.last }); }
 export const url = () => (state.cfg && state.cfg.url) || DEFAULT_URL;
 
-async function call(path, body, key) {
-  const r = await fetch(url().replace(/\/$/, '') + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body || {}) });
+// A page served over https cannot call a plain http address on the shop network, so the Android app makes those calls natively.
+const lanWait = new Map(); let lanSeq = 0;
+window.onLanResult = (id, status, text) => { const w = lanWait.get(id); if (w) { lanWait.delete(id); w(status, text); } };
+const isLan = (u) => /^http:\/\//i.test(u);
+function lanPost(u, body, key) {
+  const B = window.AndroidBridge;
+  if (!B || !B.lanPost) return Promise.reject(new Error('The shop hub needs the Android app'));
+  return new Promise((res, rej) => {
+    const id = 'l' + (++lanSeq); const timer = setTimeout(() => { lanWait.delete(id); rej(new Error('Hub did not answer')); }, 15000);
+    lanWait.set(id, (st, text) => { clearTimeout(timer); let j = {}; try { j = JSON.parse(text); } catch { /* not json */ } if (st >= 200 && st < 300) res(j); else { const e = new Error(j.error || 'Hub error ' + st); e.status = st; rej(e); } });
+    B.lanPost(id, u, JSON.stringify(body || {}), key || '');
+  });
+}
+async function callAt(base, path, body, key) {
+  const full = base.replace(/\/$/, '') + path;
+  if (isLan(full)) return lanPost(full, body, key);
+  const r = await fetch(full, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || 'Server error ' + r.status); e.status = r.status; e.body = j; throw e; }
   return j;
 }
+const call = (path, body, key) => callAt(url(), path, body, key);
+
+// ---------- shop hub: one phone in the shop answers the other tills over wifi or its hotspot, with no internet ----------
+export const hubInfo = () => state.hub;
+export async function joinHub(address, key) {
+  let u = String(address || '').trim(); if (!u) throw new Error('Type the hub address');
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u; if (!/:\d+$/.test(u)) u += ':8765';
+  const k = String(key || '').trim(); if (!k) throw new Error('Type the hub key');
+  state.hub = { url: u, key: k, cursor: 0 };
+  try { await callAt(u, '/status', {}, k); } catch (e) { state.hub = null; throw new Error(e.status === 401 ? 'That hub key is not right' : 'Could not reach the hub. Is this phone on its wifi or hotspot?'); }
+  await db.setSetting('hub', state.hub); emit(); await syncNow(true);
+}
+export async function leaveHub() { state.hub = null; await db.setSetting('hub', null); state.hubError = ''; emit(); }
 
 export async function activate(serverUrl, code, name) {
   state.cfg = { url: serverUrl || DEFAULT_URL };
@@ -63,44 +92,61 @@ async function flushCatalog() {
   } catch { /* next time */ }
 }
 
-async function dirtyChanges(limit = 300) {
+async function dirtyChanges(kind, limit = 300) {
   const out = [];
   for (const s of SYNC_STORES) {
     for (const r of await db.all(s)) {
-      if (r._dirty) { out.push({ store: s, id: r.id, updatedAt: r.updatedAt, data: r }); if (out.length >= limit) return out; }
+      if (r._dirty && !(r._sent && r._sent[kind] === r.updatedAt)) { out.push({ store: s, id: r.id, updatedAt: r.updatedAt, data: r }); if (out.length >= limit) return out; }
     }
   }
   return out;
 }
 
-export async function syncNow(force = false) {
-  if (!state.cfg || !state.cfg.key || state.running) return false;
-  if (!navigator.onLine && !force) return false;
-  state.running = true; state.error = ''; emit();
+// One round trip loop against one target (the cloud or the shop hub). Returns true when records from elsewhere arrived.
+async function syncTarget(base, key, holder) {
   let touched = false;
-  try {
-    for (let round = 0; round < 40; round++) {
-      const changes = await dirtyChanges();
-      const since = Math.max(0, (state.cfg.cursor || 0) - 3000);
-      const j = await call('/sync', { since, changes: changes.map((c) => ({ store: c.store, id: c.id, updatedAt: c.updatedAt, data: { ...c.data, _dirty: 0 } })) }, state.cfg.key);
-      for (const c of changes) {
-        const cur = await db.get(c.store, c.id);
-        if (cur && cur.updatedAt === c.updatedAt) { cur._dirty = 0; await db.putRaw(c.store, cur); }
-      }
-      for (const r of j.changes) {
-        if (!SYNC_STORES.includes(r.store)) continue;
-        const cur = await db.get(r.store, r.id);
-        if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0 }); touched = true; }
-      }
-      state.cfg.cursor = j.cursor; state.cfg.expires = j.expires;
-      if (!j.more && changes.length < 300) break;
+  for (let round = 0; round < 40; round++) {
+    const changes = await dirtyChanges(holder.kind);
+    const since = Math.max(0, (holder.cursor || 0) - 3000);
+    const j = await callAt(base, '/sync', { since, changes: changes.map((c) => ({ store: c.store, id: c.id, updatedAt: c.updatedAt, data: { ...c.data, _dirty: 0, _sent: undefined } })) }, key);
+    for (const c of changes) {
+      const cur = await db.get(c.store, c.id);
+      if (cur && cur.updatedAt === c.updatedAt) { cur._sent = { ...(cur._sent || {}), [holder.kind]: c.updatedAt }; await db.putRaw(c.store, markSent(cur)); }
     }
-    if (touched) { await C.recomputeStock(); await C.loadWaiters(); }
-    await flushCatalog();
-    state.last = Date.now(); await save();
-  } catch (e) {
-    state.error = e.status === 402 ? 'Cloud plan expired. The till still works offline.' : e.status === 401 ? 'Shop key no longer valid' : navigator.onLine ? 'Sync problem: ' + e.message : 'Offline';
+    for (const r of j.changes) {
+      if (!SYNC_STORES.includes(r.store)) continue;
+      const cur = await db.get(r.store, r.id);
+      if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0, _sent: { cloud: r.updatedAt, hub: r.updatedAt } }); touched = true; if (r.store === 'config') await C.applyConfig(r.data); }
+    }
+    holder.cursor = j.cursor; if (j.expires) holder.expires = j.expires;
+    if (!j.more && changes.length < 300) break;
   }
+  return touched;
+}
+// A record stays "dirty" until every linked target has received that version.
+function markSent(rec) {
+  const need = [state.cfg && state.cfg.key ? 'cloud' : null, state.hub && state.hub.url ? 'hub' : null].filter(Boolean);
+  rec._dirty = need.every((k) => rec._sent && rec._sent[k] === rec.updatedAt) ? 0 : 1; return rec;
+}
+
+export async function syncNow(force = false) {
+  const cloud = !!(state.cfg && state.cfg.key), hub = !!(state.hub && state.hub.url);
+  if ((!cloud && !hub) || state.running) return false;
+  state.running = true; state.error = ''; state.hubError = ''; emit();
+  let touched = false;
+  if (hub) {
+    try { if (await syncTarget(state.hub.url, state.hub.key, Object.assign(state.hub, { kind: 'hub' }))) touched = true; state.hubLast = Date.now(); await db.setSetting('hub', { url: state.hub.url, key: state.hub.key, cursor: state.hub.cursor }); }
+    catch (e) { state.hubError = e.status === 401 ? 'Hub key no longer valid' : 'Hub not reachable. Join its wifi or hotspot.'; }
+  }
+  if (cloud && (navigator.onLine || force)) {
+    try {
+      if (await syncTarget(url(), state.cfg.key, Object.assign(state.cfg, { kind: 'cloud' }))) touched = true;
+      await flushCatalog(); state.last = Date.now(); await save();
+    } catch (e) {
+      state.error = e.status === 402 ? 'Cloud plan expired. The till still works offline.' : e.status === 401 ? 'Shop key no longer valid' : navigator.onLine ? 'Sync problem: ' + e.message : 'Offline';
+    }
+  } else if (cloud) state.error = 'Offline';
+  if (touched) { await C.recomputeStock(); await C.loadWaiters(); await C.loadStaff(); }
   state.running = false; emit();
   return touched;
 }
@@ -110,7 +156,7 @@ export function nudge() { clearTimeout(debounce); debounce = setTimeout(() => sy
 export function start(onChange) {
   if (state.timer) return;
   const run = async () => { if (await syncNow() && onChange) onChange(); };
-  state.timer = setInterval(run, 60000);
+  state.timer = setInterval(run, state.hub && state.hub.url ? 15000 : 60000);
   addEventListener('online', run);
   run();
 }

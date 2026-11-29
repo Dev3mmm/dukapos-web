@@ -1,6 +1,7 @@
 import * as C from '../core.js';
 import { t } from '../i18n.js';
 import { h, money } from '../util.js';
+import { showSellerSales } from './team.js';
 
 let sel = 0;
 const COL = { cash: '#0a7a4b', mpesa: '#3aa655', card: '#2457a6', credit: '#d99a1d', a: '#7a4bd6', b: '#0e9aa7', c: '#c2352b', d: '#8a6d3b', e: '#5b6b63' };
@@ -93,7 +94,7 @@ export async function render() {
       h('div', { class: 'cols three' },
         h('div', { class: 'panel' }, h('h4', {}, t('Best sellers')), top.length ? top.map(([n, v], i) => h('div', { class: 'hbar' }, h('div', { class: 'hl' }, h('span', {}, h('em', {}, i + 1), n), h('b', {}, money(v.amt))), h('div', { class: 'track' }, h('div', { class: 'fill', style: 'width:' + Math.max(3, Math.round((v.amt / topMax) * 100)) + '%' })), h('small', {}, v.qty + ' sold'))) : h('div', { class: 'empty' }, 'No sales in this period')),
         h('div', { class: 'panel' }, h('h4', {}, 'Where the money went'), exp.length ? donut(exp, 'money out') : h('div', { class: 'empty' }, 'No expenses or stock bought in this period')),
-        h('div', { class: 'panel' }, h('h4', {}, 'Cashiers'), Object.keys(s.cashier).length ? Object.entries(s.cashier).map(([k, v]) => h('div', { class: 'rl' }, h('span', {}, k + ' · ' + v.count + ' sales'), h('b', {}, money(v.amt)))) : h('div', { class: 'empty' }, 'No sales yet'))));
+        h('div', { class: 'panel' }, h('h4', {}, 'Sellers'), Object.keys(s.cashier).length ? Object.entries(s.cashier).sort((a, b) => b[1].amt - a[1].amt).map(([k, v]) => h('button', { class: 'rl link-row', onclick: () => showSellerSales(v.name, k, from, to, name) }, h('span', {}, v.name + ' · ' + v.count + ' sales' + (v.credit ? ' · credit ' + money(v.credit) : '')), h('b', {}, money(v.amt)))) : h('div', { class: 'empty' }, 'No sales yet'))));;
   }
   root.append(
     h('div', { class: 'alertrow' },
