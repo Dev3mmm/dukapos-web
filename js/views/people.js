@@ -44,7 +44,7 @@ async function story(d) {
     h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.kind === 'credit' ? ' · given by ' + e.by + ' · ' + e.text.slice(0, 80) : e.text ? ' · ' + e.text : ''))), h('div', { class: 'pnum' }, h('b', { class: e.kind === 'credit' ? 'bad' : 'ok' }, (e.kind === 'credit' ? '+' : '-') + money(e.amount))))) : h('div', { class: 'empty' }, 'Nothing recorded')));
 }
 function payModal(d, box) {
-  const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')]], 'cash'); const ref = inp({ placeholder: 'M-Pesa code (optional)' });
+  const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')], ['cheque', 'Cheque'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number / bank reference (optional)' });
   const close = modal('Payment from ' + (d.name || showPhone(d.phone)), h('div', {}, h('p', {}, 'Owes ' + money(d.balance)), field('Amount', amt), field('Paid by', mode), field('Code', ref),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const left = await C.creditPayment(d.id, amt.value, mode.value, ref.value.toUpperCase()); close(); toast(left > 0.5 ? 'Balance now ' + money(left) : 'Fully paid'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
 }

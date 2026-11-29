@@ -27,17 +27,17 @@ async function salesPanel() {
   const ss = await C.recentSales(60); const box = h('div', {});
   add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Last ' + ss.length + ' sales'), h('button', { class: 'btn sm ghost', onclick: exportSales }, 'Export all sales (CSV)')), ss.length ? ss.map((s) => h('div', { class: 'prow' + (s.voided ? ' out' : ''), onclick: () => showSale(s, box) },
     h('div', { class: 'pmain' }, h('b', {}, s.no + (s.voided ? ' (returned)' : '')), h('small', {}, dateStr(s.ts) + ' ' + timeStr(s.ts) + ' · ' + s.items.length + ' item(s) · ' + s.cashier)),
-    h('div', { class: 'pnum' }, h('b', {}, money(s.total)), h('small', {}, ['cash', 'mpesa', 'card', 'credit'].filter((k) => s.pay[k]).join(' + ').replace('mpesa', 'M-Pesa'))))) : h('div', { class: 'empty' }, 'No sales yet.'));
+    h('div', { class: 'pnum' }, h('b', {}, money(s.total)), h('small', {}, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((k) => s.pay[k]).join(' + ').replace('mpesa', 'M-Pesa').replace('bank', 'bank transfer'))))) : h('div', { class: 'empty' }, 'No sales yet.'));
   return box;
 }
 async function exportSales() {
   const all = (await db.all('sales')).sort((a, b) => a.ts - b.ts);
-  const rows = [['date', 'time', 'receipt', 'item', 'qty', 'unit price', 'tax class', 'vat in line', 'line total', 'cash', 'mpesa', 'card', 'credit', 'mpesa code', 'customer phone', 'status']];
+  const rows = [['date', 'time', 'receipt', 'item', 'qty', 'unit price', 'tax class', 'vat in line', 'line total', 'cash', 'mpesa', 'card', 'cheque', 'bank', 'credit', 'cheque no', 'mpesa code', 'customer phone', 'status']];
   for (const s of all) {
     const f = s.sub ? s.total / s.sub : 1;
     for (const i of s.items) {
       const k = i.vat || 'B'; const g = i.qty * i.price * f; const r = C.VAT_RATES[k] || 0;
-      rows.push([dateStr(s.ts), timeStr(s.ts), s.no, i.name, i.qty, i.price, k, (g - g / (1 + r / 100)).toFixed(2), g.toFixed(2), s.pay.cash, s.pay.mpesa, s.pay.card, s.pay.credit, s.mpesaRef || '', s.customerPhone || '', s.voided ? 'returned' : 'ok']);
+      rows.push([dateStr(s.ts), timeStr(s.ts), s.no, i.name, i.qty, i.price, k, (g - g / (1 + r / 100)).toFixed(2), g.toFixed(2), s.pay.cash, s.pay.mpesa, s.pay.card, s.pay.cheque || 0, s.pay.bank || 0, s.pay.credit, (s.refs && s.refs.cheque) || '', s.mpesaRef || '', s.customerPhone || '', s.voided ? 'returned' : 'ok']);
     }
   }
   const cell = (v) => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
@@ -102,16 +102,20 @@ async function settingsPanel() {
   const f = { name: inp({ value: s.name }), phone: inp({ value: s.phone, type: 'tel' }), footer: inp({ value: s.footer }), low: inp({ type: 'number', value: s.lowDefault }), op: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.ownerPin, placeholder: 'Owner PIN (blank = no login)' }), cp: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.cashierPin, placeholder: 'Cashier PIN' }),
     share: inp({ type: 'checkbox', checked: s.shareNames !== false }),
     gap: inp({ type: 'number', min: 1, value: s.credGap || 2 }), pay: inp({ value: s.payInfo || '', placeholder: 'e.g. Till 5551234' }),
+    till: inp({ value: s.tillNo || '', inputmode: 'numeric', placeholder: 'Till number (Buy Goods)' }), pbn: inp({ value: s.paybillNo || '', inputmode: 'numeric', placeholder: 'Paybill number' }), pba: inp({ value: s.paybillAcc || '', placeholder: 'Account name or number' }), bank: inp({ value: s.bankInfo || '', placeholder: 'e.g. Equity 0123456789 Mama Duka' }),
+    pm: Object.fromEntries(C.PAY.filter(([k]) => k !== 'cash' && k !== 'mpesa').map(([k, l]) => [k, inp({ type: 'checkbox', checked: (s.payMethods || []).includes(k) })])),
     kra: inp({ value: s.kraPin, placeholder: 'e.g. P051234567Z' }), vat: inp({ type: 'checkbox', checked: !!s.vatOn }), lang: sel([['en', 'English'], ['sw', 'Kiswahili']], s.lang || 'en') };
   const restore = () => { const i = h('input', { type: 'file', accept: '.json', onchange: async () => { try { if (!(await confirmBox('Replace ALL data on this device with the backup?', 'Restore'))) return; await db.importAll(JSON.parse(await i.files[0].text())); await C.boot(); toast('Restored'); location.reload(); } catch (e) { toast(e.message); } } }); i.click(); };
   const connected = !!(window.AndroidBridge);
   return h('div', {},
     h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
       h('h4', {}, 'Product catalogue'), h('label', { class: 'chk' }, f.share, h('span', {}, 'Share my product names and barcodes with other DukaPOS shops, and use theirs. Never prices, stock or customers.')),
+      h('h4', {}, 'How customers can pay you'), h('p', {}, 'Cash and M-Pesa are always on. Tick what else you accept.'), h('div', { class: 'row wrap' }, Object.entries(f.pm).map(([k, i]) => h('label', { class: 'chk' }, i, h('span', {}, C.payName(k))))),
+      h('div', { class: 'grid2' }, field('M-Pesa Till number', f.till), field('M-Pesa Paybill number', f.pbn)), h('div', { class: 'grid2' }, field('Paybill account', f.pba), field('Bank details (optional)', f.bank)), h('small', {}, 'These are shown on receipts and in the credit reminder texts, so customers know where to pay.'),
       h('h4', {}, 'Credit reminders'), h('div', { class: 'grid2' }, field('Text customers who owe every (days)', f.gap), field('How they pay you (shown in the text)', f.pay)),
       h('h4', {}, 'Tax (KRA)'), h('label', { class: 'chk' }, f.vat, h('span', {}, 'My prices include VAT: show VAT and my KRA PIN on receipts')), field('KRA PIN', f.kra, 'Receipts show VAT by tax class. Sending receipts live to KRA (eTIMS) needs your KRA device approval and is a separate step.'),
       h('h4', {}, 'Staff PINs'), h('div', { class: 'grid2' }, field('Owner PIN', f.op, 'Sees money, costs, settings'), field('Cashier PIN', f.cp, 'Can sell, scan, receive stock, take credit payments')),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), credGap: Math.max(1, Number(f.gap.value) || 2), shareNames: f.share.checked, payInfo: f.pay.value.trim(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), credGap: Math.max(1, Number(f.gap.value) || 2), shareNames: f.share.checked, payMethods: ['cash', 'mpesa', ...Object.entries(f.pm).filter(([, i]) => i.checked).map(([k]) => k)], tillNo: f.till.value.trim(), paybillNo: f.pbn.value.trim(), paybillAcc: f.pba.value.trim(), bankInfo: f.bank.value.trim(), payInfo: f.pay.value.trim() || [f.till.value.trim() && 'Till ' + f.till.value.trim(), f.pbn.value.trim() && 'Paybill ' + f.pbn.value.trim() + (f.pba.value.trim() ? ' account ' + f.pba.value.trim() : '')].filter(Boolean).join(' or '), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
     cloudCard(),
     hubCard(),
     stkCard(),

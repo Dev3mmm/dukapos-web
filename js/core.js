@@ -5,6 +5,10 @@ import { setLang } from './i18n.js';
 
 const state = { products: [], byId: new Map(), role: null, user: null, shop: {}, suppliers: [], staff: [] };
 export const S = state;
+// Ways money can come in. Credit is not money in: it is a debt. Which extra ones show in the till is a shop setting (payMethods).
+export const PAY = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['cheque', 'Cheque'], ['bank', 'Bank transfer']];
+export const payName = (k) => (PAY.find((x) => x[0] === k) || [k, k])[1];
+const uid = db.uid;
 
 export async function boot() {
   await db.open();
@@ -26,6 +30,11 @@ export async function boot() {
     printer: await db.getSetting('printer', ''),
     paper: await db.getSetting('paper', 32),
     autoPrint: await db.getSetting('autoPrint', false),
+    payMethods: await db.getSetting('payMethods', ['cash', 'mpesa', 'card']),
+    tillNo: await db.getSetting('tillNo', ''),
+    paybillNo: await db.getSetting('paybillNo', ''),
+    paybillAcc: await db.getSetting('paybillAcc', ''),
+    bankInfo: await db.getSetting('bankInfo', ''),
   };
   setLang(state.shop.lang);
   if (!state.shop.device) {
@@ -37,7 +46,7 @@ export async function boot() {
   await loadStaff();
 }
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
-const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang'];
+const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo'];
 const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
 export async function applyConfig(rec) {
   for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); }
@@ -162,14 +171,38 @@ export async function sendSupplierOrder(sup, lines) {
 
 export const lowStock = () => state.products.filter((p) => p.stock <= p.minStock);
 
-export async function receiveStock(pid, qty, cost, note = '') {
+// Packs a product is also sold as (a strip of 10 tablets, a box of 100, a 25 kg bag). Older products kept a single `alt`.
+export const packsOf = (p) => (p.packs && p.packs.length ? p.packs : p.alt ? [p.alt] : []);
+// Oldest expiry first: a sale takes stock from the batch that expires soonest.
+export function fefo(p, qty) {
+  if (!p.batches || !p.batches.length) return;
+  let left = qty; p.batches.sort((a, b) => (a.expiry || 9e15) - (b.expiry || 9e15));
+  for (const b of p.batches) { if (left <= 0) break; const t = Math.min(b.qty, left); b.qty = Math.round((b.qty - t) * 1000) / 1000; left -= t; }
+  p.batches = p.batches.filter((b) => b.qty > 0);
+}
+export function expiryOf(p) {
+  const b = (p.batches || []).filter((x) => x.qty > 0 && x.expiry).sort((x, y) => x.expiry - y.expiry)[0];
+  return b ? { expiry: b.expiry, expired: b.expiry < Date.now(), batch: b.batch } : null;
+}
+// Stock that is thrown away or lost: counted as a loss (at cost) in the Money reports, with the reason.
+export async function writeOff(pid, qty, reason, batchId = '') {
+  const p = state.byId.get(pid); if (!p) throw new Error('No such product');
+  qty = num(qty); if (qty <= 0) throw new Error('Quantity must be above 0'); if (qty > p.stock + 1e-9) throw new Error('Only ' + p.stock + ' in stock');
+  if (batchId && p.batches) { const b = p.batches.find((x) => x.id === batchId); if (b) { b.qty = Math.max(0, Math.round((b.qty - qty) * 1000) / 1000); p.batches = p.batches.filter((x) => x.qty > 0); } else fefo(p, qty); } else fefo(p, qty);
+  p.stock = Math.round((p.stock - qty) * 1000) / 1000;
+  await db.put('products', p);
+  await db.put('stockMoves', { pid, ts: Date.now(), qty: -qty, type: 'loss', reason, cost: p.cost, by: myName() });
+  await loadProducts();
+}
+export async function receiveStock(pid, qty, cost, note = '', batch = null) {
   const p = state.byId.get(pid); if (!p) throw new Error('No such product');
   qty = num(qty); if (qty <= 0) throw new Error('Quantity must be above 0');
   const was = p.stock;
   p.stock = was + qty;
+  if (batch && (batch.batch || batch.expiry)) { p.batches = p.batches || []; p.batches.push({ id: uid(), batch: String(batch.batch || '').trim(), expiry: batch.expiry || 0, qty }); }
   if (num(cost) > 0) p.cost = num(cost);
   await db.put('products', p);
-  await db.put('stockMoves', { pid, ts: Date.now(), qty, type: 'receive', cost: p.cost, note });
+  await db.put('stockMoves', { pid, ts: Date.now(), qty, type: 'receive', cost: p.cost, note, ...(batch && batch.batch ? { batch: batch.batch } : {}) });
   await loadProducts();
   return { restocked: was <= 0, waiting: waitingFor(pid) };
 }
@@ -236,10 +269,10 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner' }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {} }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
-  const paid = (pay.cash || 0) + (pay.mpesa || 0) + (pay.card || 0) + (pay.credit || 0);
+  const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
   if (Math.abs(paid - t.total) > 0.5) throw new Error('Payments do not add up to ' + ksh(t.total));
   if (pay.credit > 0 && !customer) throw new Error('Credit needs the customer phone number');
   let cust = null;
@@ -250,7 +283,8 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const sale = {
     no, ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
     items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}) })),
-    sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, credit: pay.credit || 0 },
+    sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
+    ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
   };
   const owedBefore = cust ? await customerBalance(cust.id) : 0;
@@ -259,7 +293,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     h.settings.put({ key: 'seq', value: seq });
     for (const i of items) {
       const p = state.byId.get(i.pid); if (!p) continue;
-      const out = i.qty * (i.mult || 1); p.stock = Math.round((p.stock - out) * 1000) / 1000;
+      const out = i.qty * (i.mult || 1); p.stock = Math.round((p.stock - out) * 1000) / 1000; fefo(p, out);
       h.products.put(stamp(p));
       h.stockMoves.put(stamp({ pid: p.id, ts: sale.ts, qty: -out, type: 'sale', cost: p.cost, ref: no }));
     }
@@ -322,9 +356,9 @@ export async function stats(from, to) {
   const pays = await db.range('payments', 'ts', from, to - 1);
   const exps = (await db.range('expenses', 'ts', from, to - 1)).filter((e) => !e.deleted);
   const moves = await db.range('stockMoves', 'ts', from, to - 1);
-  const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0 }, expenses: 0, expByCat: {}, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
+  const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, cheque: 0, bank: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0, cheque: 0, bank: 0 }, expenses: 0, expByCat: {}, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
   for (const s of sales) {
-    r.sales += s.total; r.cash += s.pay.cash; r.mpesa += s.pay.mpesa; r.card += s.pay.card; r.credit += s.pay.credit;
+    r.sales += s.total; for (const [k] of PAY) r[k] += s.pay[k] || 0; r.credit += s.pay.credit;
     for (const i of s.items) { r.cogs += i.cost * i.qty; r.items += i.qty; const t = (r.top[i.name] ||= { qty: 0, amt: 0 }); t.qty += i.qty; t.amt += i.qty * i.price; }
     const c = (r.cashier[s.cashierId || s.cashier] ||= { name: s.cashier, count: 0, amt: 0, credit: 0 }); c.count++; c.amt += s.total; c.credit += s.pay.credit || 0;
     for (const rt of s.returns || []) {
@@ -336,7 +370,7 @@ export async function stats(from, to) {
   for (const p of pays) r.collected[p.mode] = (r.collected[p.mode] || 0) + p.amount;
   for (const e of exps) { r.expenses += e.amount; const k = e.category || 'Other'; r.expByCat[k] = (r.expByCat[k] || 0) + e.amount; }
   for (const m of moves) if (m.type === 'receive') r.stockBought += m.qty * m.cost;
-  r.moneyIn = r.cash + r.mpesa + r.card + r.collected.cash + r.collected.mpesa + r.collected.card;
+  r.moneyIn = PAY.reduce((a, [k]) => a + r[k] + (r.collected[k] || 0), 0);
   r.moneyOut = r.expenses + r.stockBought;
   r.profit = r.sales - r.cogs - r.expenses;
   r.net = r.moneyIn - r.moneyOut;
@@ -401,6 +435,8 @@ export function receiptData(sale, balance = 0) {
   if (sale.pay.cash) pays.push(['Cash', m(sale.pay.cash)]);
   if (sale.pay.mpesa) pays.push(['M-Pesa' + (sale.mpesaRef ? ' ' + sale.mpesaRef : ''), m(sale.pay.mpesa)]);
   if (sale.pay.card) pays.push(['Card', m(sale.pay.card)]);
+  if (sale.pay.cheque) pays.push(['Cheque' + (sale.refs && sale.refs.cheque ? ' ' + sale.refs.cheque : ''), m(sale.pay.cheque)]);
+  if (sale.pay.bank) pays.push(['Bank transfer' + (sale.refs && sale.refs.bank ? ' ' + sale.refs.bank : ''), m(sale.pay.bank)]);
   if (sale.pay.credit) pays.push(['Credit', m(sale.pay.credit)]);
   const vat = sh.vatOn ? Object.entries(vatBreakdown(sale)).filter(([, x]) => x.rate > 0).map(([k, x]) => ['VAT ' + VAT_NAMES[k] + ' incl', m(x.vat)]) : [];
   return { shop: sh.name, phone: sh.phone, pin: sh.vatOn ? sh.kraPin : '', no: sale.no, when: dateStr(sale.ts) + ' ' + timeStr(sale.ts),
@@ -422,6 +458,8 @@ export function receiptText(sale, balance) {
   if (sale.pay.cash) modes.push('Cash ' + sale.pay.cash);
   if (sale.pay.mpesa) modes.push('M-Pesa ' + sale.pay.mpesa + (sale.mpesaRef ? ' (' + sale.mpesaRef + ')' : ''));
   if (sale.pay.card) modes.push('Card ' + sale.pay.card);
+  if (sale.pay.cheque) modes.push('Cheque ' + sale.pay.cheque);
+  if (sale.pay.bank) modes.push('Bank transfer ' + sale.pay.bank);
   if (sale.pay.credit) modes.push('On credit ' + sale.pay.credit);
   lines.push('Paid: ' + modes.join(', '));
   if (state.shop.vatOn) lines.push('Incl VAT ' + ksh(vatTotal(sale)) + (state.shop.kraPin ? ', PIN ' + state.shop.kraPin : ''));
@@ -477,7 +515,7 @@ export function creditText(c, balance, lines = []) {
   const last = lines.slice(-3);
   const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 3 ? ' and ' + (lines.length - 3) + ' earlier' : '') + '.' : '';
   const due = c.promise ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
-  const how = state.shop.payInfo ? ' Please pay ' + state.shop.payInfo + '.' : ' Please pay by M-Pesa or visit us.';
+  const how = payInfoText() ? ' Please pay ' + payInfoText() + '.' : ' Please pay by M-Pesa or visit us.';
   return 'Hello' + nm + ', this is ' + state.shop.name + '.' + detail + ' Total owed ' + ksh(balance) + '.' + due + how + ' Reply STOP to stop these reminders.';
 }
 export async function sendCreditReminder(c) {
@@ -581,3 +619,12 @@ export function login(pin) {
   return null;
 }
 export { showPhone };
+
+// "Till 5551234 or Paybill 247247 account Shop" : what a customer is told to pay to (credit reminders, receipts, the pay dialog).
+export function payInfoText() {
+  const sh = state.shop; const parts = [];
+  if (sh.tillNo) parts.push('Till ' + sh.tillNo);
+  if (sh.paybillNo) parts.push('Paybill ' + sh.paybillNo + (sh.paybillAcc ? ' account ' + sh.paybillAcc : ''));
+  if (sh.bankInfo) parts.push(sh.bankInfo);
+  return parts.join(' or ') || sh.payInfo || '';
+}

@@ -2,8 +2,13 @@ import * as C from '../core.js';
 import { t } from '../i18n.js';
 import { h, money } from '../util.js';
 import { showSellerSales } from './team.js';
+import { productReport, expiring } from '../report.js';
+import { modal } from '../ui.js';
 
 let sel = 0;
+let view = 'overview';
+const CAUSES = [['unpaid', 'Credit not yet paid', 'Customers took goods and have not paid'], ['overdue', 'Credit overdue (30+ days)', 'Part of the unpaid credit that is more than 30 days old'], ['expired', 'Expired stock written off', 'Thrown away because it expired'], ['damaged', 'Damaged or spoiled', 'Written off as damaged'], ['lost', 'Lost or stolen', 'Written off as lost or stolen'], ['own', 'Used by the shop', 'Taken for own use'], ['other', 'Other write-offs', ''], ['shortage', 'Stock-take shortage', 'Counted less than the system said'], ['belowCost', 'Sold below cost', 'Price was lower than what it cost you'], ['discounts', 'Discounts given', 'Money taken off at the till'], ['returns', 'Returns refunded', 'Customers brought goods back']];
+
 const COL = { cash: '#0a7a4b', mpesa: '#3aa655', card: '#2457a6', credit: '#d99a1d', a: '#7a4bd6', b: '#0e9aa7', c: '#c2352b', d: '#8a6d3b', e: '#5b6b63' };
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -74,10 +79,43 @@ export async function render() {
   const pills = h('div', { class: 'pills' }, per.map(([name], i) => h('button', { class: 'pill' + (i === sel ? ' on' : ''), onclick: () => { sel = i; [...pills.children].forEach((c, j) => c.classList.toggle('on', j === i)); draw(); } },
     h('small', {}, name), h('b', {}, money(data[i].sales)), h('span', { class: data[i].profit >= 0 ? 'ok' : 'bad' }, t('Profit') + ' ' + money(data[i].profit)))));
 
+  async function productsView(from, to) {
+    const R = await productReport(from, to); let only = false;
+    const body = h('div', { class: 'panel wide' });
+    const line = (k, v, bad) => h('div', { class: 'rl' }, h('span', {}, k), h('b', { class: bad ? 'bad' : '' }, money(v)));
+    const detailOf = (r) => modal(r.name, h('div', {}, line('Sales (after discounts and returns)', r.revenue), line('Cost of what was sold', r.cost), line('Profit', r.profit, r.profit < 0), h('div', { class: 'rl' }, h('span', {}, 'Margin'), h('b', {}, Math.round(r.margin) + '%')),
+      h('h4', {}, 'Where it lost money'), r.writeOff ? line('Written off (expired, damaged, lost)', r.writeOff, true) : null, r.shortage ? line('Stock-take shortage', r.shortage, true) : null, r.belowCost ? line('Sold below cost', r.belowCost, true) : null,
+      r.discount ? line('Discounts given', r.discount) : null, r.returns ? line('Returned by customers', r.returns) : null, r.unpaid > 0.5 ? line('Credit not yet paid', r.unpaid, true) : null, r.overdue > 0.5 ? line('...of which overdue 30+ days', r.overdue, true) : null,
+      !(r.writeOff || r.shortage || r.belowCost || r.discount || r.returns || r.unpaid > 0.5) ? h('div', { class: 'empty' }, 'No losses on this product') : null));
+    const show = () => {
+      const rows = R.rows.filter((r) => !only || r.profit < 0 || r.lost > 0 || r.unpaid > 0).sort((a, b) => b.profit - a.profit);
+      const tot = R.rows.reduce((a, r) => ({ rev: a.rev + r.revenue, profit: a.profit + r.profit, lost: a.lost + r.lost, unpaid: a.unpaid + r.unpaid }), { rev: 0, profit: 0, lost: 0, unpaid: 0 });
+      body.replaceChildren(
+        h('div', { class: 'ph' }, h('h4', {}, 'Profit by product'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: only, onchange: (e) => { only = e.target.checked; show(); } }), h('span', {}, 'Only products with a problem'))),
+        h('div', { class: 'statline' }, h('span', {}, 'Sales ' + money(tot.rev)), h('b', { class: tot.profit >= 0 ? 'ok' : 'bad' }, 'Profit ' + money(tot.profit)), h('span', { class: 'bad' }, 'Lost ' + money(tot.lost)), h('span', {}, 'Unpaid ' + money(tot.unpaid))),
+        h('div', { class: 'tblwrap' }, h('table', { class: 'ptable' }, h('thead', {}, h('tr', {}, ['Product', 'Sold', 'Sales', 'Profit', 'Margin', 'Not paid', 'Lost'].map((x) => h('th', {}, x)))),
+          h('tbody', {}, rows.length ? rows.map((r) => h('tr', { onclick: () => detailOf(r) }, h('td', {}, r.name), h('td', {}, String(Math.round(r.qty * 100) / 100)), h('td', {}, money(r.revenue)), h('td', { class: r.profit < 0 ? 'bad' : '' }, money(r.profit)), h('td', { class: r.margin < 10 ? 'bad' : '' }, Math.round(r.margin) + '%'), h('td', {}, r.unpaid > 0.5 ? money(r.unpaid) : '-'), h('td', { class: r.lost > 0.5 ? 'bad' : '' }, r.lost > 0.5 ? money(r.lost) : '-'))) : [h('tr', {}, h('td', { colspan: 7 }, 'No sales in this period'))]))));
+    };
+    show(); return body;
+  }
+  async function lossesView(from, to) {
+    const R = await productReport(from, to); const L = R.L;
+    const real = ['expired', 'damaged', 'lost', 'own', 'other', 'shortage', 'belowCost'].reduce((a, k) => a + L[k], 0);
+    const shown = CAUSES.filter(([k]) => L[k] > 0.005); const max = Math.max(1, ...CAUSES.map(([k]) => L[k]));
+    const exp = expiring(60);
+    return h('div', {},
+      h('div', { class: 'kpis' }, h('div', { class: 'kpi out' }, h('div', { class: 'kh' }, h('small', {}, 'Money lost (thrown away, shortages, below cost)')), h('b', {}, money(real))), h('div', { class: 'kpi flow' }, h('div', { class: 'kh' }, h('small', {}, 'Credit not yet paid')), h('b', {}, money(L.unpaid)), h('span', {}, 'overdue ' + money(L.overdue)))),
+      h('div', { class: 'panel wide' }, h('h4', {}, 'Where the losses came from'), shown.length ? shown.map(([k, label, hint]) => h('button', { class: 'hbar link-row', onclick: () => modal(label, h('div', {}, h('small', {}, hint), R.top(k).map(([n, v]) => h('div', { class: 'rl' }, h('span', {}, n), h('b', {}, money(v)))))) },
+        h('div', { class: 'hl' }, h('span', {}, label), h('b', {}, money(L[k]))), h('div', { class: 'track' }, h('div', { class: 'fill', style: 'width:' + Math.max(3, Math.round((L[k] / max) * 100)) + '%;background:' + (['unpaid', 'overdue'].includes(k) ? '#d99a1d' : '#c2352b') })))) : h('div', { class: 'empty' }, 'No losses recorded in this period')),
+      exp.length ? h('div', { class: 'panel wide' }, h('h4', {}, 'Stock expiring in 60 days or already expired'), exp.slice(0, 15).map((x) => h('div', { class: 'rl' }, h('span', {}, x.p.name + (x.b.batch ? ' · batch ' + x.b.batch : '') + ' · ' + x.b.qty + ' ' + (x.p.unit || 'pcs')), h('b', { class: x.expired ? 'bad' : '' }, (x.expired ? 'EXPIRED ' : '') + new Date(x.b.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })))), h('small', {}, 'Stock > Write off removes expired stock and records the loss.')) : null);
+  }
+
   async function draw() {
     const s = data[sel]; const [name, from, to] = per[sel];
+    if (view === 'products') { detail.replaceChildren(await productsView(from, to)); return; }
+    if (view === 'losses') { detail.replaceChildren(await lossesView(from, to)); return; }
     const [ser, prev] = await Promise.all([C.series(from, to), C.stats(from - (to - from), from)]);
-    const modes = [{ label: t('Cash'), value: s.cash, color: COL.cash }, { label: 'M-Pesa', value: s.mpesa, color: COL.mpesa }, { label: t('Card'), value: s.card, color: COL.card }, { label: 'Credit given', value: s.credit, color: COL.credit }];
+    const modes = [{ label: t('Cash'), value: s.cash, color: COL.cash }, { label: 'M-Pesa', value: s.mpesa, color: COL.mpesa }, { label: t('Card'), value: s.card, color: COL.card }, { label: 'Cheque', value: s.cheque, color: '#7a4bd6' }, { label: 'Bank transfer', value: s.bank, color: '#0e9aa7' }, { label: 'Credit given', value: s.credit, color: COL.credit }];
     const exp = Object.entries(s.expByCat).map(([k, v], i) => ({ label: k, value: v, color: [COL.a, COL.b, COL.c, COL.d, COL.e][i % 5] }));
     if (s.stockBought) exp.push({ label: 'Stock bought', value: s.stockBought, color: COL.credit });
     const top = Object.entries(s.top).sort((a, b) => b[1].amt - a[1].amt).slice(0, 6); const topMax = Math.max(1, ...top.map(([, v]) => v.amt));
@@ -100,6 +138,7 @@ export async function render() {
     h('div', { class: 'alertrow' },
       h('button', { class: 'alert' + (C.lowStock().length ? ' warn' : ''), onclick: () => { window.__stockFilter = 'low'; document.querySelector('.nav button[data-k="stock"]').click(); } }, h('b', {}, String(C.lowStock().length)), ' low or out of stock', h('span', { class: 'go' }, ' See them →')),
       h('button', { class: 'alert' + (owed ? ' warn' : ''), onclick: () => document.querySelector('.nav button[data-k="people"]').click() }, h('b', {}, money(owed)), ' owed by customers', h('span', { class: 'go' }, ' Open the credit book →'))),
+    h('div', { class: 'subtabs mview' }, [['overview', 'Overview'], ['products', 'Products'], ['losses', 'Losses']].map(([k, l]) => h('button', { 'data-k': k, class: view === k ? 'on' : '', onclick: (e) => { view = k; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('on', c === e.target)); draw(); } }, l))),
     pills, detail);
   await draw();
   return root;

@@ -9,9 +9,16 @@ const call = (path, body) => Sync.api(path, body || {});
 
 export async function publishShop() {
   const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
-  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight' }));
+  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '' }));
   const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: s.payInfo ? 'Pay to ' + s.payInfo + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', items });
-  await db.setSetting('onlineUrl', r.url); return r;
+  await db.setSetting('onlineUrl', r.url);
+  // photos: only the ones that changed since the last publish, one small request each
+  const sent = (await db.getSetting('onlinePhotos', {})) || {};
+  for (const it of items) {
+    const ph = await db.get('photos', it.id); if (!ph || !ph.data || sent[it.id] === ph.data.length) continue;
+    try { await call('/shop/photo', { id: it.id, data: ph.data }); sent[it.id] = ph.data.length; } catch { /* next publish */ }
+  }
+  await db.setSetting('onlinePhotos', sent); return r;
 }
 
 // Brings in new and changed orders. Returns how many are new since the last check.

@@ -1,6 +1,6 @@
 import * as C from '../core.js';
 import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
-import { modal, field, inp, askPin } from '../ui.js';
+import { modal, field, inp, askPin, confirmBox } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode } from '../lookup.js';
 import { receiptBytes, toBase64 } from '../escpos.js';
@@ -39,19 +39,24 @@ export function render() {
     drawCart();
   };
   // Items sold by weight/length, or also as a pack (cement bag, carton): ask how much before adding.
-  const choose = (p) => { if (p.sellBy === 'weight' || p.alt) { askAmount(p); return 'Type how much ' + p.name + ' the customer wants'; } addProduct(p); return 'Added ' + p.name; };
+  const proceed = (p) => { if (p.sellBy === 'weight' || C.packsOf(p).length) { askAmount(p); return 'Type how much ' + p.name + ' the customer wants'; } addProduct(p); return 'Added ' + p.name; };
+  const choose = (p) => {
+    const e = C.expiryOf(p);
+    if (e && e.expired) { confirmBox(p.name + ' has stock that expired in ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' }) + '. Sell anyway?', 'Sell anyway').then((ok) => { if (ok) proceed(p); }); return 'Expired stock: confirm to sell ' + p.name; }
+    return proceed(p);
+  };
   function askAmount(p) {
-    const u = p.unit && p.unit !== 'pcs' ? p.unit : 'units';
+    const u = p.unit && p.unit !== 'pcs' ? p.unit : 'units'; const packs = C.packsOf(p); const whole = p.sellBy !== 'weight';
     const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many ' + u }); const money$ = inp({ type: 'number', inputmode: 'decimal', placeholder: 'or amount in KSh' });
-    const live = h('b', {}, '');
+    const live = h('b', {});
     const calc = () => { const q = num(qty.value) || (num(money$.value) > 0 && p.price > 0 ? num(money$.value) / p.price : 0); live.textContent = q > 0 ? (Math.round(q * 1000) / 1000) + ' ' + u + ' = ' + money(Math.round(q * p.price * 100) / 100) : ''; return q; };
     qty.addEventListener('input', () => { money$.value = ''; calc(); }); money$.addEventListener('input', () => { qty.value = ''; calc(); });
     const addIt = () => { const q = Math.round(calc() * 1000) / 1000; if (!(q > 0)) return toast('Type how much'); close(); addProduct(p, q); };
-    const packN = p.alt ? inp({ type: 'number', inputmode: 'decimal', value: 1 }) : null;
+    const chipVals = whole ? [1, 2, 3, 4, 5, 10] : [0.25, 0.5, 1, 2, 5];
+    const packBtns = packs.map((k) => h('button', { class: 'packbtn', onclick: () => { close(); addProduct(p, 1, { mult: k.qty, price: k.price, name: p.name + ' (' + k.name + ')', unit: k.name }); } }, h('b', {}, k.name), h('span', {}, k.qty + ' ' + u + ' · ' + money(k.price))));
     const close = modal(p.name + ' · ' + money(p.price) + ' per ' + (p.unit || 'unit'), h('div', {},
-      p.sellBy === 'weight' || !p.alt ? h('div', {}, h('div', { class: 'chips' }, [0.25, 0.5, 1, 2, 5].map((v) => h('button', { class: 'btn sm ghost', onclick: () => { qty.value = v; money$.value = ''; calc(); } }, v + ' ' + u))), field('How much (' + u + ')', qty), field('Or customer pays this much (KSh)', money$), h('div', {}, live), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: addIt }, 'Add'))) : null,
-      p.alt ? h('div', { class: 'packbox' }, h('b', {}, 'Sell as ' + p.alt.name + ' (' + p.alt.qty + ' ' + u + ', ' + money(p.alt.price) + ' each)'), field('How many ' + p.alt.name + 's', packN),
-        h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { const n = num(packN.value); if (!(n > 0)) return toast('Type how many'); close(); addProduct(p, n, { mult: p.alt.qty, price: p.alt.price, name: p.name + ' (' + p.alt.name + ')', unit: p.alt.name }); } }, 'Add ' + p.alt.name + 's'))) : null));
+      packBtns.length ? h('div', { class: 'packrow' }, packBtns) : null,
+      h('div', { class: 'packbox' }, h('b', {}, packBtns.length ? 'Or a loose amount' : 'How much?'), h('div', { class: 'chips' }, chipVals.map((v) => h('button', { class: 'btn sm ghost', onclick: () => { qty.value = v; money$.value = ''; calc(); } }, v + ' ' + u))), field('How many (' + u + ')', qty), field('Or customer pays this much (KSh)', money$), h('div', {}, live), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: addIt }, 'Add')))));
     setTimeout(() => qty.focus(), 80);
   }
   let freq = [];
@@ -137,7 +142,9 @@ export function render() {
 
   async function pay() {
     const tot = C.cartTotals(cart, discount);
-    const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: tot.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
+    const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: tot.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), cheque: inp({ type: 'number', inputmode: 'decimal', value: '' }), bank: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
+    const on = (k) => (C.S.shop.payMethods || ['cash', 'mpesa', 'card']).includes(k);
+    const chequeNo = inp({ placeholder: 'Cheque number' }); const bankRef = inp({ placeholder: 'Bank reference / slip no.' });
     const tender = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Cash received' });
     const ref = inp({ placeholder: 'M-Pesa code (e.g. UAB12CD34E)', style: 'text-transform:uppercase' });
     const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx', value: pendingCustomer ? showPhone(pendingCustomer.phone) : '' });
@@ -155,7 +162,8 @@ export function render() {
     const dateText = () => { dateNote.textContent = promise.value ? 'They promise to pay on ' + dateStr(new Date(promise.value + 'T09:00:00').getTime()) + '. The first text goes out that day, then every ' + gapD + ' days until they pay.' : 'No date: the system texts them every ' + gapD + ' days until they pay.'; };
     promise.addEventListener('input', () => { dChips.querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); dateText(); });
     const credRow = h('div', { class: 'credrow', hidden: true }, h('b', {}, 'When will they pay?'), dChips, field('Or pick a date', promise), dateNote);
-    const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), credit: num(f.credit.value) });
+    const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value) + num(f.cheque.value) + num(f.bank.value), credit: num(f.credit.value) });
+    const raw = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), cheque: num(f.cheque.value), bank: num(f.bank.value), credit: num(f.credit.value) });
     let autoLater = false;
     const refresh = () => {
       // paid less than the total and the customer's phone is typed: the rest is saved as credit by itself
@@ -177,7 +185,7 @@ export function render() {
     Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh); phone.addEventListener('input', refresh); cname.addEventListener('input', refresh);
     later.addEventListener('change', () => {
       autoLater = false;
-      if (later.checked) { if (num(f.cash.value) >= tot.total) f.cash.value = ''; phone.focus(); } else { f.credit.value = ''; if (!num(f.cash.value) && !num(f.mpesa.value) && !num(f.card.value)) f.cash.value = tot.total; }
+      if (later.checked) { if (num(f.cash.value) >= tot.total) f.cash.value = ''; phone.focus(); } else { f.credit.value = ''; if (!vals().cash && !vals().mpesa && !vals().card) f.cash.value = tot.total; }
       refresh();
     });
     const un = await C.unmatchedMpesa();
@@ -244,7 +252,7 @@ export function render() {
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: v, customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role });
+        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value } });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
@@ -257,8 +265,10 @@ export function render() {
     const go = h('button', { class: 'btn big-btn', onclick: (e) => doSale(e.target) }, t('Complete sale'));
     const close = modal('Pay ' + money(tot.total), h('div', { class: 'pay' },
       h('label', { class: 'chk later' }, later, h('span', {}, 'Customer is taking the goods on credit, or did not pay in full')),
-      h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'credit'].map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + (m === 'mpesa' ? 'M-Pesa' : m)))),
-      h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), field(t('Card'), f.card), field(t('Credit (pay later)'), f.credit)),
+      h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((m) => m === 'credit' || on(m)).map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + C.payName(m).replace('Bank transfer', 'bank')))),
+      h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), on('card') ? field(t('Card'), f.card) : null, on('cheque') ? field('Cheque', f.cheque) : null, on('bank') ? field('Bank transfer', f.bank) : null, field(t('Credit (pay later)'), f.credit)),
+      on('cheque') ? field('Cheque number', chequeNo) : null, on('bank') ? field('Bank reference', bankRef) : null,
+      (C.S.shop.tillNo || C.S.shop.paybillNo) ? h('small', { class: 'hint' }, 'M-Pesa: ' + C.payInfoText()) : null,
       tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,
       h('hr'),
       h('div', { class: 'cust' }, h('b', {}, t('Customer (optional, for receipt)')),
@@ -288,6 +298,8 @@ export function receiptHtml(sale, balance) {
     sale.pay.cash ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Cash'), h('span', {}, money(sale.pay.cash))) : null,
     sale.pay.mpesa ? h('div', { class: 'rl' }, h('span', {}, 'Paid by M-Pesa' + (sale.mpesaRef ? ' ' + sale.mpesaRef : '')), h('span', {}, money(sale.pay.mpesa))) : null,
     sale.pay.card ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Card'), h('span', {}, money(sale.pay.card))) : null,
+    sale.pay.cheque ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Cheque' + (sale.refs && sale.refs.cheque ? ' ' + sale.refs.cheque : '')), h('span', {}, money(sale.pay.cheque))) : null,
+    sale.pay.bank ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Bank transfer' + (sale.refs && sale.refs.bank ? ' ' + sale.refs.bank : '')), h('span', {}, money(sale.pay.bank))) : null,
     sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
     shop.vatOn ? C.receiptData(sale).vat.map(([k, v]) => h('div', { class: 'rl' }, h('span', {}, k), h('span', {}, v))) : null,
     balance > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Your balance'), h('span', {}, money(balance))) : null,

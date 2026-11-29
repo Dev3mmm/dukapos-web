@@ -6,8 +6,10 @@ import { modal, field, inp, sel, confirmBox } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode, searchByName } from '../lookup.js';
 import { openSuppliers, openReorder, supplierForm } from './suppliers.js';
+import { REASONS, expiring } from '../report.js';
+import { photoFromFile } from '../photo.js';
 
-const UNITS = ['pcs', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
+const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
 let filter = 'all'; let page = 0; let q = '';
 
 export function render() {
@@ -15,7 +17,7 @@ export function render() {
   const root = h('div', { class: 'stockv' });
   const list = h('div', { class: 'plist' });
   const search = inp({ class: 'search', placeholder: 'Search products', value: q, oninput: (e) => { q = e.target.value; page = 0; draw(); } });
-  const chips = h('div', { class: 'chips' }, [['all', t('All')], ['low', t('Low')], ['out', t('Out')]].map(([k, t]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), 'data-k': k, onclick: () => { filter = k; page = 0; chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
+  const chips = h('div', { class: 'chips' }, [['all', t('All')], ['low', t('Low')], ['out', t('Out')], ['exp', 'Expiring']].map(([k, t]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), 'data-k': k, onclick: () => { filter = k; page = 0; chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
   const stat = h('div', { class: 'statline' });
 
   function draw() {
@@ -23,6 +25,7 @@ export function render() {
     if (!q) rows = C.S.products;
     if (filter === 'low') rows = rows.filter((p) => p.stock > 0 && p.stock <= p.minStock);
     if (filter === 'out') rows = rows.filter((p) => p.stock <= 0);
+    if (filter === 'exp') { const ids = new Set(expiring(60).map((x) => x.p.id)); rows = rows.filter((p) => ids.has(p.id)); }
     const val = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.cost, 0);
     const retail = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.price, 0);
     stat.replaceChildren(h('span', {}, C.S.products.length + ' products'), h('span', {}, C.can('cost') ? 'Stock at cost ' + money(val) : ''), h('span', {}, C.can('cost') ? 'at selling ' + money(retail) : ''));
@@ -33,11 +36,13 @@ export function render() {
         h('span', {}, (page * 40 + 1) + '-' + Math.min(rows.length, page * 40 + 40) + ' of ' + rows.length),
         h('button', { class: 'btn ghost', disabled: (page + 1) * 40 >= rows.length, onclick: () => { page++; draw(); } }, 'Next')) : null);
   }
+  const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
   const row = (p) => h('div', { class: 'prow' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
-    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.barcode, p.category].filter(Boolean).join(' · '))),
+    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.barcode, p.category].filter(Boolean).join(' · ')), expTag(p)),
     h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
     h('div', { class: 'pact' },
       h('button', { class: 'btn sm', onclick: () => receive(p) }, t('+ Stock')),
+      C.can('edit') && p.stock > 0 ? h('button', { class: 'btn sm ghost', onclick: () => writeOff(p) }, 'Write off') : null,
       C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => edit(p) }, t('Edit')) : null));
 
   async function afterReceive(p, res) {
@@ -47,13 +52,40 @@ export function render() {
     }
   }
   function receive(p) {
-    const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Quantity received' });
-    const cost = inp({ type: 'number', inputmode: 'decimal', value: C.can('cost') ? p.cost || '' : '', disabled: !C.can('cost') });
+    const packs = C.packsOf(p); const unitName = p.unit || 'pcs';
+    const inUnit = sel([['1', unitName], ...packs.map((k) => [String(k.qty), k.name + ' (' + k.qty + ' ' + unitName + ')'])], '1');
+    const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many' });
+    const cost = inp({ type: 'number', inputmode: 'decimal', value: C.can('cost') ? p.cost || '' : '', disabled: !C.can('cost'), placeholder: 'Cost of one (as chosen above)' });
     const note = inp({ placeholder: 'Supplier / note (optional)' });
-    const close = modal('Receive ' + p.name, h('div', {}, h('p', {}, 'Now in stock: ' + p.stock + ' ' + (p.unit || 'pcs')), field('Quantity', qty), field('Cost per unit (KSh)', cost), field('Note', note),
+    const batch = inp({ placeholder: 'Batch number (optional)' }); const exp = inp({ type: 'month', placeholder: 'Expiry' });
+    const live = h('small', {}, '');
+    const calc = () => { const m = num(inUnit.value) || 1; live.textContent = num(qty.value) > 0 ? '= ' + (num(qty.value) * m) + ' ' + unitName + ' added to stock' + (num(cost.value) > 0 ? ', cost ' + money(num(cost.value) / m) + ' per ' + unitName : '') : ''; };
+    [inUnit, qty, cost].forEach((e) => e.addEventListener('input', calc));
+    const close = modal('Receive ' + p.name, h('div', {}, h('p', {}, 'Now in stock: ' + p.stock + ' ' + unitName), packs.length ? field('Receiving in', inUnit) : null, field('Quantity', qty), field('Cost price of one', cost), live, field('Note', note),
+      h('div', { class: 'grid2' }, field('Batch no.', batch), field('Expires (month)', exp)),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
-        try { const res = await C.receiveStock(p.id, qty.value, cost.value, note.value); close(); toast('Stock updated'); draw(); afterReceive(p, res); } catch (e) { toast(e.message); }
+        try {
+          const m = num(inUnit.value) || 1; const expTs = exp.value ? new Date(exp.value + '-01T00:00:00').setMonth(new Date(exp.value + '-01').getMonth() + 1) - 1 : 0; // end of that month
+          const res = await C.receiveStock(p.id, num(qty.value) * m, num(cost.value) > 0 ? num(cost.value) / m : 0, note.value, { batch: batch.value, expiry: expTs });
+          close(); toast('Stock updated'); draw(); afterReceive(p, res);
+        } catch (e) { toast(e.message); }
       } }, t('Save')))));
+  }
+  // A small photo (about 400 px) kept on this phone and sent only to the online shop page; products sync without it.
+  function photoBox(p) {
+    const img = h('img', { class: 'pphoto', alt: '', hidden: true }); const pick = inp({ type: 'file', accept: 'image/*' });
+    if (p.id) db.get('photos', p.id).then((r) => { if (r && r.data) { img.src = r.data; img.hidden = false; } });
+    pick.addEventListener('change', async () => {
+      if (!pick.files[0]) return;
+      try { const data = await photoFromFile(pick.files[0]); img.src = data; img.hidden = false; p.__photo = data; toast('Photo ready. Press Save.'); } catch (e) { toast(e.message); }
+    });
+    return h('div', {}, img, h('div', { class: 'row' }, pick));
+  }
+  function writeOff(p) {
+    const e = C.expiryOf(p); const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many', value: e && e.expired ? ((p.batches || []).filter((b) => b.expiry < Date.now()).reduce((a, b) => a + b.qty, 0) || '') : '' });
+    const why = sel(REASONS, e && e.expired ? 'expired' : 'damaged');
+    const close = modal('Write off ' + p.name, h('div', {}, h('p', {}, 'Takes it out of stock and records the loss at cost in the Money reports.'), field('How many (' + (p.unit || 'pcs') + ')', qty), field('Why', why),
+      h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => { try { await C.writeOff(p.id, qty.value, why.value); close(); toast('Written off'); draw(); } catch (er) { toast(er.message); } } }, 'Write off'))));
   }
   function edit(p0) {
     const p = { ...(p0 || { unit: 'pcs', stock: '', minStock: '' }) };
@@ -69,11 +101,10 @@ export function render() {
       vat: sel(Object.entries(C.VAT_NAMES), p.vat || 'B'),
       supplier: sel([['', 'No supplier']].concat(C.S.suppliers.map((x) => [x.id, x.name])), p.supplierId || ''),
       reorder: inp({ type: 'number', inputmode: 'decimal', value: p.reorderQty || '', placeholder: 'e.g. 24' }),
+      desc: inp({ value: p.desc || '', maxlength: 300, placeholder: 'Short description for the online shop (optional)' }),
       sellBy: sel([['', 'By the piece (1, 2, 3...)'], ['weight', 'By weight or length (customer says how much)']], p.sellBy || ''),
-      packName: inp({ value: p.alt ? p.alt.name : '', placeholder: 'e.g. bag, carton, roll' }),
-      packQty: inp({ type: 'number', inputmode: 'decimal', value: p.alt ? p.alt.qty : '', placeholder: 'units in one pack, e.g. 25' }),
-      packPrice: inp({ type: 'number', inputmode: 'decimal', value: p.alt ? p.alt.price : '', placeholder: 'price of one pack' }),
     };
+    const pk0 = C.packsOf(p); const pk = [0, 1, 2].map((n) => ({ name: inp({ value: pk0[n] ? pk0[n].name : '', placeholder: ['e.g. 2 tabs', 'e.g. strip', 'e.g. box'][n] }), qty: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].qty : '', placeholder: 'units' }), price: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].price : '', placeholder: 'price' }) }));
     const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
     const sugg = h('div', { class: 'bcnote', hidden: true });
     let sTimer;
@@ -108,18 +139,19 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value,
-          alt: f.packName.value.trim() && num(f.packQty.value) > 0 && num(f.packPrice.value) > 0 ? { name: f.packName.value.trim(), qty: num(f.packQty.value), price: num(f.packPrice.value) } : null });
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(),
+          alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
-        await C.saveProduct(p); close(); draw(); toast('Saved');
+        const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; } close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
       field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
+      h('details', {}, h('summary', {}, 'Online shop: photo and description'), photoBox(p), field('Description', f.desc)),
       field('How you sell it', f.sellBy, 'Weight or length: the seller types how much (2.5 kg, 3 metres, or "KSh 500 worth"). Price above is then per unit.'),
-      h('details', {}, h('summary', {}, 'Also sold as a pack (optional)'), h('p', {}, 'For example nails: price per kg above, plus a 25 kg bag. Stock is always counted in the unit above.'), h('div', { class: 'grid2' }, field('Pack name', f.packName), field('Units in one pack', f.packQty)), field('Price of one pack', f.packPrice)),
+      h('details', { open: pk.some((k) => k.name.value) }, h('summary', {}, 'Packs and bundles (optional)'), h('p', {}, 'Stock is counted in the unit above (for example one tablet). Add the ways you also sell it: "2 tabs" = 2 units for KSh 10, "strip" = 10 units for KSh 40, "box" = 100 units for KSh 350. The seller taps the pack, or types any loose amount.'), ...pk.map((k) => h('div', { class: 'grid3' }, k.name, k.qty, k.price))),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
       field('Supplier', f.supplier), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { f.supplier.append(h('option', { value: sv.id }, sv.name)); f.supplier.value = sv.id; }) }, '+ New supplier')), field('Order this many when low', f.reorder, 'Used when you text the supplier'),
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
