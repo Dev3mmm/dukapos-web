@@ -43,7 +43,14 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     catch (e) { toast(e.message); }
     nBtn.disabled = false;
   } }, 'Add item');
-  const newBox = create ? h('div', { class: 'scan-new', hidden: true }, nHead, nName, nPrice, nStock, nBtn) : null;
+  // A name found for the barcode is only a suggestion: the owner answers Yes (keep it, now the price) or No (type it).
+  const nAsk = h('div', { class: 'scan-ask', hidden: true });
+  const askName = (f) => {
+    nName.value = f.name; nAsk.replaceChildren(h('div', {}, 'Is this ', h('b', {}, f.name), '?', h('small', {}, ' ' + (f.source || ''))),
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { nAsk.hidden = true; nPrice.focus(); } }, 'Yes, this is it'), h('button', { class: 'btn sm ghost', onclick: () => { nName.value = ''; nAsk.hidden = true; nName.focus(); } }, 'No, I will type it')));
+    nAsk.hidden = false;
+  };
+  const newBox = create ? h('div', { class: 'scan-new', hidden: true }, nHead, nAsk, nName, nPrice, nStock, nBtn) : null;
   // What has been scanned so far in this sale, visible while the camera stays open.
   const cartBox = cartApi ? h('div', { class: 'scan-cart' }) : null;
   function renderCart() {
@@ -78,8 +85,8 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     const r = onCode(code); const msg = r && r.msg !== undefined ? r.msg : r;
     unknown = r && r.unknown ? code : '';
     if (msg) status.textContent = msg;
-    if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50);
-      if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { nName.value = f.name; nHead.textContent = 'New barcode ' + code + ': name found on ' + (f.source || 'the internet') + ', check it'; } }); } }
+    if (newBox) { newBox.hidden = !(r && r.unknown); if (r && r.unknown) { nAsk.hidden = true; nHead.textContent = 'New barcode ' + code + ': add it now'; setTimeout(() => nName.focus(), 50);
+      if (lookup) lookup(code).then((f) => { if (f && unknown === code && !nName.value) { askName(f); nHead.textContent = 'New barcode ' + code; } }); } }
     renderCart();
     if (!continuous) close();
   }

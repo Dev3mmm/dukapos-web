@@ -2,6 +2,7 @@
 // so this can only suggest a name for goods that someone has already listed there. It sends nothing but the barcode number or the typed words.
 // There is no free Google barcode search, and Google's own search cannot be called from the app.
 import { api, isLinked } from './sync.js';
+import { localLookup } from './catalog.js';
 const SOURCES = [
   ['Open Food Facts', 'https://world.openfoodfacts.org'],
   ['Open Beauty Facts', 'https://world.openbeautyfacts.org'],
@@ -23,7 +24,9 @@ const catOf = (p) => (p.categories || '').split(',')[0].replace(/^[a-z]{2}:/, ''
 
 // Tries the three databases at the same time; the first that knows the code wins (food, then beauty, then other goods).
 export async function lookupBarcode(code) {
-  if (!navigator.onLine || !/^\d{8,14}$/.test(String(code))) return null;
+  if (!/^\d{8,14}$/.test(String(code))) return null;
+  const mine = await localLookup(code); if (mine) return mine; // the phone's own catalogue: instant, works offline
+  if (!navigator.onLine) return null;
   if (isLinked()) {
     try { const j = await api('/lookup', { code: String(code) }); if (j && j.found) return { name: j.name, category: j.category || '', source: j.source || 'DukaPOS shops' }; if (j && j.found === false) return null; } catch { /* server unreachable: ask the free databases directly */ }
   }

@@ -190,3 +190,4 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .alertrow{align-items:stretch}
 
 .upd-bar{display:flex;gap:.5em;align-items:center;flex-wrap:wrap;background:#0b6b3a;color:#fff;padding:.5em .75em;font-size:.9em}.upd-bar span{flex:1 1 12em}.upd-bar .btn{padding:.3em .8em}
+.scan-ask{background:#eef7f1;border-radius:.5em;padding:.5em;margin:.3em 0}.scan-ask .row{gap:.5em;margin-top:.4em}
