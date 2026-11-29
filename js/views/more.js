@@ -6,6 +6,7 @@ import { receiptHtml, showReceipt, doPrint } from './sell.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 import * as esc from '../escpos.js';
+import { checkUpdate, downloadUpdate } from '../update.js';
 window.__esc = esc;
 
 export function render(start) {
@@ -112,7 +113,8 @@ async function settingsPanel() {
     h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),
     h('div', { class: 'card' }, h('h4', {}, 'This device'), h('p', {}, connected ? 'Android app connected: texts go out from this phone and M-Pesa messages are read automatically.' : 'Running in the browser. Install the Android app for automatic SMS and M-Pesa reading.'),
-      connected ? simBox() : null, h('small', {}, 'Device code ' + s.device + (connected && AndroidBridge.version ? ' · app ' + AndroidBridge.version() : ''))));
+      connected ? simBox() : null, h('small', {}, 'Device code ' + s.device + (connected && AndroidBridge.version ? ' · app ' + AndroidBridge.version() : '')),
+      connected ? h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: async (e) => { e.target.disabled = true; const u = await checkUpdate(); e.target.disabled = false; if (!u) return toast('Could not check. Are you online?', 3500); if (!u.newer) return toast('You have the latest version (' + u.current + ')', 3500); if (await confirmBox('Version ' + u.latest + ' is ready' + (u.notes ? ': ' + u.notes : '') + '. Download it now? Open the file when it finishes to install. Your shop data stays.')) downloadUpdate(u.url); } }, 'Check for updates')) : null));
 }
 function cloudCard() {
   const st = Sync.status(); const card = h('div', { class: 'card' }, h('h4', {}, 'Cloud sync (paid add-on)'));

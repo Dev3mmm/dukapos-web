@@ -1,3 +1,4 @@
+import { offerUpdate } from './update.js';
 import * as C from './core.js';
 import * as Sync from './sync.js';
 import { t } from './i18n.js';
@@ -79,6 +80,7 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
+  offerUpdate();
   await Sync.load();
   if (Sync.status().linked) {
     Sync.start(() => { if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
