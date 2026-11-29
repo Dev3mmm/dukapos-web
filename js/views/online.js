@@ -1,0 +1,87 @@
+// Online shop (e-commerce plan): publishes what is for sale, brings in the orders customers place on the shop page, and turns them into sales.
+import * as C from '../core.js';
+import * as db from '../db.js';
+import * as Sync from '../sync.js';
+import { h, add, money, toast, dateStr, timeStr, showPhone } from '../util.js';
+import { modal, field, inp, sel, confirmBox } from '../ui.js';
+
+const call = (path, body) => Sync.api(path, body || {});
+
+export async function publishShop() {
+  const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
+  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight' }));
+  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: s.payInfo ? 'Pay to ' + s.payInfo + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', items });
+  await db.setSetting('onlineUrl', r.url); return r;
+}
+
+// Brings in new and changed orders. Returns how many are new since the last check.
+export async function pullOrders() {
+  const since = await db.getSetting('ordersSince', 0); const cache = await db.getSetting('orders', {});
+  const r = await call('/orders/pull', { since }); let fresh = 0;
+  for (const o of r.orders) { if (!cache[o.id]) fresh++; cache[o.id] = o; }
+  await db.setSetting('orders', cache); await db.setSetting('ordersSince', r.orders.length ? Math.max(...r.orders.map((o) => o.updated)) : since);
+  return fresh;
+}
+let polling = 0;
+export function watchOrders(onNew) {
+  if (polling) return; polling = 1;
+  const tick = async () => {
+    try {
+      if (!navigator.onLine || !Sync.status().linked || (await db.getSetting('plan', '')) !== 'shop') return;
+      const n = await pullOrders(); if (n) onNew(n);
+      const fp = C.S.products.filter((p) => p.online !== false).map((p) => p.id + ':' + p.stock + ':' + p.price).join('|');
+      if (fp !== await db.getSetting('onlineFp', '') && await db.getSetting('onlineUrl', '')) { await publishShop(); await db.setSetting('onlineFp', fp); } // keeps the page's stock and prices current
+    } catch { /* try later */ }
+  };
+  setInterval(tick, 90000); setTimeout(tick, 8000);
+}
+export async function refreshPlan() {
+  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
+}
+
+export async function onlinePanel() {
+  const box = h('div', {});
+  const redraw = () => box.parentNode.parentNode.refresh();
+  if (!Sync.status().linked) { add(box, h('div', { class: 'card' }, h('h4', {}, 'Online shop'), h('p', {}, 'The online shop is part of the e-commerce plan. First turn on cloud sync in Settings, then add an e-commerce activation code here.'))); return box; }
+  const plan = await refreshPlan();
+  if (plan !== 'shop') {
+    const code = inp({ placeholder: 'E-commerce code DUKA-XXXX-XXXX' });
+    add(box, h('div', { class: 'card' }, h('h4', {}, 'Online shop (paid plan)'),
+      h('p', {}, 'Give customers a page where they see what you have in stock, choose items and send you an order. You get the order here, confirm it by SMS and turn it into a sale in one tap. Stock on the page follows your real stock.'),
+      field('E-commerce activation code', code), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await Sync.renew(code.value); toast('Online shop plan is on'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Activate'))));
+    return box;
+  }
+  const cfg = (await db.getSetting('onlineCfg', {})) || {}; const url = await db.getSetting('onlineUrl', '');
+  const f = { open: inp({ type: 'checkbox', checked: cfg.open !== false }), note: inp({ value: cfg.note || '', placeholder: 'e.g. Order before 4pm for same day delivery' }), delivery: inp({ value: cfg.delivery || '', placeholder: 'e.g. Delivery KSh 150 within town' }) };
+  const link = h('div', { class: 'hubbox' }, url ? h('a', { href: url, target: '_blank', rel: 'noopener' }, url) : 'Not published yet');
+  add(box, h('div', { class: 'card' }, h('h4', {}, 'Your online shop'), link,
+    h('label', { class: 'chk' }, f.open, h('span', {}, 'Taking orders now')), field('Note shown on the page', f.note), field('Delivery information', f.delivery),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await db.setSetting('onlineCfg', { open: f.open.checked, note: f.note.value, delivery: f.delivery.value }); const r = await publishShop(); toast('Published ' + r.count + ' products'); redraw(); } catch (er) { toast(er.message, 4500); e.target.disabled = false; } } }, 'Publish now'),
+      url ? h('a', { class: 'btn ghost', href: 'https://wa.me/?text=' + encodeURIComponent('Order from ' + C.S.shop.name + ' online: ' + url), target: '_blank', rel: 'noopener' }, 'Share on WhatsApp') : null,
+      h('button', { class: 'btn ghost', onclick: () => chooser() }, 'Choose products')),
+    h('small', {}, 'Only items with a price and stock above 0 show on the page. Tap Publish after you change stock or prices; it also updates when the till syncs.')));
+
+  function chooser() {
+    const list = h('div', {}, C.S.products.slice(0, 400).map((p) => { const cb = inp({ type: 'checkbox', checked: p.online !== false }); cb.onchange = async () => { p.online = cb.checked; await db.put('products', p); }; return h('label', { class: 'chk' }, cb, h('span', {}, p.name + ' · ' + money(p.price))); }));
+    modal('Products on the online shop', h('div', {}, h('small', {}, 'Untick what you do not want customers to see.'), list));
+  }
+
+  const orders = h('div', {}); add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Orders'), h('button', { class: 'btn sm ghost', onclick: async () => { try { const n = await pullOrders(); toast(n ? n + ' new order(s)' : 'No new orders'); } catch (e) { toast(e.message, 4000); } redraw(); } }, 'Check now')), orders);
+  const cache = await db.getSetting('orders', {}); const list = Object.values(cache).sort((a, b) => b.created - a.created);
+  const label = { new: 'New', accepted: 'Confirmed', ready: 'Ready', done: 'Done', cancelled: 'Cancelled' };
+  const setStatus = async (o, status, sms) => {
+    await call('/orders/update', { id: o.id, status }); o.status = status; o.updated = Date.now(); cache[o.id] = o; await db.setSetting('orders', cache);
+    if (sms) { await C.queueSms(o.phone, sms, 'order', { order: o.id }); C.flushOutbox(); }
+    redraw();
+  };
+  orders.append(...(list.length ? list.map((o) => h('div', { class: 'ord ' + o.status },
+    h('div', { class: 'ordh' }, h('b', {}, o.id + ' · ' + o.name), h('span', { class: 'tag' }, label[o.status] || o.status), h('b', {}, money(o.total))),
+    h('small', {}, showPhone(o.phone) + ' · ' + dateStr(o.created) + ' ' + timeStr(o.created)), h('div', {}, o.items.map((i) => i.name + ' x' + i.qty).join(', ')), h('div', {}, h('small', {}, 'Deliver to: ' + (o.address || '') + (o.note ? ' · ' + o.note : ''))),
+    h('div', { class: 'row wrap' },
+      o.status === 'new' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'accepted', 'Hello ' + o.name.split(' ')[0] + ', your order ' + o.id + ' from ' + C.S.shop.name + ' is confirmed. Total ' + money(o.total) + '. ' + (C.S.shop.payInfo ? 'Pay to ' + C.S.shop.payInfo + ' or cash on delivery. ' : '') + 'Thank you.') }, 'Confirm + SMS') : null,
+      o.status === 'accepted' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'ready', 'Your order ' + o.id + ' from ' + C.S.shop.name + ' is ready.') }, 'Ready + SMS') : null,
+      o.status === 'new' || o.status === 'accepted' || o.status === 'ready' ? h('button', { class: 'btn sm', onclick: async () => { const m = await import('./sell.js'); m.loadOrder(o); await setStatus(o, 'done'); document.querySelector('.nav button[data-k="sell"]').click(); toast('Order loaded. Charge it when the customer pays.', 4000); } }, 'Make the sale') : null,
+      o.status !== 'done' && o.status !== 'cancelled' ? h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Cancel order ' + o.id + '?')) setStatus(o, 'cancelled', 'Sorry, your order ' + o.id + ' from ' + C.S.shop.name + ' could not be filled.'); } }, 'Cancel') : null))) : [h('div', { class: 'empty' }, 'No orders yet. Share your shop link with customers.')]));
+  return box;
+}

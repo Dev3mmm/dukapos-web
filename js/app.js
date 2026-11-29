@@ -89,6 +89,7 @@ async function background() {
     Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
     addEventListener('dukadirty', () => Sync.nudge());
   }
+  if (Sync.status().linked) import('./views/online.js').then((m) => m.watchOrders((n) => toast(n + ' new online order' + (n > 1 ? 's' : '') + ' (More > Online shop)', 5000)));
   const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); } catch (e) { console.warn(e); } };
   tick(); setInterval(tick, 30 * 60 * 1000);
 }

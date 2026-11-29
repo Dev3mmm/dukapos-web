@@ -8,6 +8,7 @@ import * as Sync from '../sync.js';
 import * as esc from '../escpos.js';
 import { checkUpdate, downloadUpdate } from '../update.js';
 import { teamPanel, messagesPanel, hubCard } from './team.js';
+import { onlinePanel } from './online.js';
 window.__esc = esc;
 
 export function render(start) {
@@ -17,7 +18,7 @@ export function render(start) {
     ['messages', t('Messages'), messagesPanel],
     ['outbox', t('SMS outbox'), outboxPanel],
   ];
-  if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel]);
+  if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel], ['online', t('Online shop'), onlinePanel]);
   if (C.can('settings')) panels.push(['settings', t('Settings'), settingsPanel]);
   return subtabs(panels, start);
 }

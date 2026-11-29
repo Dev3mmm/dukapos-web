@@ -9,6 +9,12 @@ import * as Sync from '../sync.js';
 
 let cart = [];
 let discount = 0;
+let pendingCustomer = null;
+// An online order becomes a cart; the customer's phone and name are filled in at payment.
+export function loadOrder(o) {
+  cart = o.items.map((i) => { const p = C.S.byId.get(i.id); return { pid: p ? p.id : null, name: i.name, price: i.price, cost: p ? p.cost : 0, qty: i.qty, unit: i.unit, vat: (p && p.vat) || 'B' }; });
+  discount = 0; pendingCustomer = { phone: o.phone, name: o.name };
+}
 
 export function render() {
   const root = h('div', { class: 'sell' });
@@ -134,8 +140,8 @@ export function render() {
     const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: tot.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
     const tender = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Cash received' });
     const ref = inp({ placeholder: 'M-Pesa code (e.g. UAB12CD34E)', style: 'text-transform:uppercase' });
-    const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' });
-    const cname = inp({ placeholder: 'Name (optional)' });
+    const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx', value: pendingCustomer ? showPhone(pendingCustomer.phone) : '' });
+    const cname = inp({ placeholder: 'Name (optional)', value: pendingCustomer ? pendingCustomer.name : '' });
     const rcpt = inp({ type: 'checkbox', checked: true }); const offers = inp({ type: 'checkbox' });
     const promise = inp({ type: 'date', value: '' });
     const later = inp({ type: 'checkbox' });
@@ -243,7 +249,7 @@ export function render() {
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
-        cart = []; discount = 0; close(); drawCart(); search.value = ''; loadFrequent();
+        cart = []; discount = 0; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
         showReceipt(sale, bal);
       } catch (e) { toast(e.message); btn.disabled = false; }

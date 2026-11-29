@@ -197,3 +197,4 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .msgbar{display:flex;gap:.4em;margin:.5em 0}.msgbar input{flex:1;min-width:0}.hubbox{background:#eef7f1;border-radius:.6em;padding:.6em;margin:.4em 0;word-break:break-all}
 .link-row{background:none;border:0;width:100%;text-align:left;cursor:pointer;font:inherit;color:inherit}.link-row:hover{background:#f1f3f5}
 .chips{display:flex;flex-wrap:wrap;gap:.4em;margin-bottom:.5em}.packbox{border-top:1px solid #dde3e0;margin-top:.7em;padding-top:.6em}
+.ord{background:#fff;border:1px solid #dde3e0;border-radius:.7em;padding:.6em .8em;margin:.5em 0}.ord.new{border-color:#d99a1d;background:#fffaf0}.ordh{display:flex;gap:.5em;align-items:center;justify-content:space-between}.ordh b:first-child{flex:1}
