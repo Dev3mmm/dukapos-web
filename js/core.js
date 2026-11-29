@@ -3,11 +3,62 @@ import * as db from './db.js';
 import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr, validGtin } from './util.js';
 import { setLang } from './i18n.js';
 
-const state = { products: [], byId: new Map(), role: null, user: null, shop: {}, suppliers: [], staff: [] };
+const state = { products: [], byId: new Map(), role: null, user: null, shop: {}, suppliers: [], staff: [], methods: [] };
 export const S = state;
 // Ways money can come in. Credit is not money in: it is a debt. Which extra ones show in the till is a shop setting (payMethods).
 export const PAY = [['cash', 'Cash'], ['mpesa', 'M-Pesa'], ['card', 'Card'], ['cheque', 'Cheque'], ['bank', 'Bank transfer']];
 export const payName = (k) => (PAY.find((x) => x[0] === k) || [k, k])[1];
+
+// ---------- payment methods: the list of ways customers can pay, edited in Settings (like the accounts list in Abicasa) ----------
+// type -> what it is, which money bucket it counts in, and the fields to fill in
+export const METHOD_TYPES = {
+  cash: { label: 'Cash', kind: 'cash', fields: [] },
+  till: { label: 'M-Pesa Till (Buy Goods)', kind: 'mpesa', fields: [['number', 'Till number'], ['name', 'Business name shown to customer (optional)']] },
+  paybill: { label: 'M-Pesa Paybill', kind: 'mpesa', fields: [['number', 'Paybill number'], ['account', 'Account number or name']] },
+  mpesaphone: { label: 'M-Pesa to a phone number', kind: 'mpesa', fields: [['number', 'Phone number'], ['name', 'Name on the number']] },
+  bank: { label: 'Bank transfer / deposit', kind: 'bank', fields: [['bank', 'Bank name'], ['number', 'Account number'], ['name', 'Account name'], ['paybill', 'Bank paybill (optional)']] },
+  cheque: { label: 'Cheque', kind: 'cheque', fields: [['name', 'Cheques payable to'], ['note', 'Where to drop it (optional)']] },
+  card: { label: 'Card (POS machine)', kind: 'card', fields: [['name', 'Machine or bank (optional)']] },
+  other: { label: 'Other', kind: 'bank', fields: [['name', 'Name'], ['note', 'How to pay']] },
+};
+export async function loadMethods() {
+  let all = (await db.all('paymethods')).filter((m) => !m.deleted);
+  if (!all.length && !(await db.getSetting('methodsSeeded', false))) {
+    // first run (or an older shop): start with cash and M-Pesa, plus whatever was typed in the older settings
+    const seed = [{ id: 'm-cash', type: 'cash', label: 'Cash', show: false }];
+    if (state.shop.tillNo) seed.push({ id: 'm-till', type: 'till', label: 'M-Pesa Till', number: state.shop.tillNo, show: true });
+    if (state.shop.paybillNo) seed.push({ id: 'm-paybill', type: 'paybill', label: 'M-Pesa Paybill', number: state.shop.paybillNo, account: state.shop.paybillAcc || '', show: true });
+    if (!state.shop.tillNo && !state.shop.paybillNo) seed.push({ id: 'm-mpesa', type: 'mpesaphone', label: 'M-Pesa', number: '', name: '', show: false });
+    if (state.shop.bankInfo) seed.push({ id: 'm-bank', type: 'bank', label: 'Bank', note: state.shop.bankInfo, show: true });
+    for (const m of seed) await db.put('paymethods', m);
+    await db.setSetting('methodsSeeded', true); all = (await db.all('paymethods')).filter((m) => !m.deleted);
+  }
+  state.methods = all.sort((a, b) => (a.created || a.updatedAt || 0) - (b.created || b.updatedAt || 0));
+}
+export async function saveMethod(m) {
+  const t = METHOD_TYPES[m.type]; if (!t) throw new Error('Choose what kind of payment it is');
+  m.label = String(m.label || '').trim() || t.label;
+  for (const [k, label] of t.fields) if (!label.includes('optional') && !String(m[k] || '').trim() && !(m.type === 'mpesaphone' && k === 'name')) throw new Error('Fill in: ' + label);
+  if (!m.created) m.created = Date.now();
+  await db.put('paymethods', m); await loadMethods(); return m;
+}
+export async function deleteMethod(id) { const m = await db.get('paymethods', id); if (!m) return; m.deleted = true; await db.put('paymethods', m); await loadMethods(); }
+// The money buckets a till shows. Cash is always there; M-Pesa too (people also pay to a number not listed).
+export const kindOn = (k) => k === 'cash' || k === 'mpesa' || state.methods.some((m) => METHOD_TYPES[m.type] && METHOD_TYPES[m.type].kind === k);
+export const methodsOfKind = (k) => state.methods.filter((m) => METHOD_TYPES[m.type] && METHOD_TYPES[m.type].kind === k);
+export function methodText(m) {
+  const n = m.number, a = m.account, nm = m.name;
+  switch (m.type) {
+    case 'till': return 'Till ' + n + (nm ? ' (' + nm + ')' : '');
+    case 'paybill': return 'Paybill ' + n + (a ? ' account ' + a : '');
+    case 'mpesaphone': return n ? 'send M-Pesa to ' + showPhone(n) + (nm ? ' (' + nm + ')' : '') : '';
+    case 'bank': return [m.bank, m.paybill ? 'paybill ' + m.paybill : '', n ? 'account ' + n : '', nm, m.note].filter(Boolean).join(' ');
+    case 'cheque': return 'cheque payable to ' + (nm || state.shop.name) + (m.note ? ', ' + m.note : '');
+    case 'card': return 'card' + (nm ? ' (' + nm + ')' : '');
+    case 'other': return [nm, m.note].filter(Boolean).join(': ');
+    default: return '';
+  }
+}
 const uid = db.uid;
 
 export async function boot() {
@@ -44,6 +95,7 @@ export async function boot() {
   await loadProducts();
   await loadSuppliers();
   await loadStaff();
+  await loadMethods();
 }
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
 const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo'];
@@ -269,7 +321,7 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {} }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {} }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
@@ -284,6 +336,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     no, ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
     items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}) })),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
+    ...(Object.keys(payTo).length ? { payTo } : {}),
     ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
   };
@@ -620,11 +673,8 @@ export function login(pin) {
 }
 export { showPhone };
 
-// "Till 5551234 or Paybill 247247 account Shop" : what a customer is told to pay to (credit reminders, receipts, the pay dialog).
+// "Till 5551234 or Paybill 247247 account DUKA1": what customers are told to pay to (receipts, credit reminders, the pay dialog, the online shop).
 export function payInfoText() {
-  const sh = state.shop; const parts = [];
-  if (sh.tillNo) parts.push('Till ' + sh.tillNo);
-  if (sh.paybillNo) parts.push('Paybill ' + sh.paybillNo + (sh.paybillAcc ? ' account ' + sh.paybillAcc : ''));
-  if (sh.bankInfo) parts.push(sh.bankInfo);
-  return parts.join(' or ') || sh.payInfo || '';
+  const parts = state.methods.filter((m) => m.show !== false).map(methodText).filter(Boolean);
+  return parts.join(' or ') || state.shop.payInfo || '';
 }

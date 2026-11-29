@@ -1,6 +1,6 @@
 import * as C from '../core.js';
 import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
-import { modal, field, inp, askPin, confirmBox } from '../ui.js';
+import { modal, field, inp, sel, askPin, confirmBox } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode } from '../lookup.js';
 import { receiptBytes, toBase64 } from '../escpos.js';
@@ -140,10 +140,12 @@ export function render() {
       h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, t('Charge')));
   }
 
+  const sel2 = (ms) => sel(ms.map((m) => [m.id, m.label + (m.number ? ' ' + m.number : '')]), ms[0].id);
   async function pay() {
     const tot = C.cartTotals(cart, discount);
     const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: tot.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), cheque: inp({ type: 'number', inputmode: 'decimal', value: '' }), bank: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
-    const on = (k) => (C.S.shop.payMethods || ['cash', 'mpesa', 'card']).includes(k);
+    const on = (k) => C.kindOn(k);
+    const pickTo = {}; for (const k of ['mpesa', 'bank', 'cheque', 'card']) { const ms = C.methodsOfKind(k); if (ms.length > 1) pickTo[k] = sel2(ms); }
     const chequeNo = inp({ placeholder: 'Cheque number' }); const bankRef = inp({ placeholder: 'Bank reference / slip no.' });
     const tender = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Cash received' });
     const ref = inp({ placeholder: 'M-Pesa code (e.g. UAB12CD34E)', style: 'text-transform:uppercase' });
@@ -252,7 +254,7 @@ export function render() {
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value } });
+        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
@@ -268,7 +270,8 @@ export function render() {
       h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((m) => m === 'credit' || on(m)).map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + C.payName(m).replace('Bank transfer', 'bank')))),
       h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), on('card') ? field(t('Card'), f.card) : null, on('cheque') ? field('Cheque', f.cheque) : null, on('bank') ? field('Bank transfer', f.bank) : null, field(t('Credit (pay later)'), f.credit)),
       on('cheque') ? field('Cheque number', chequeNo) : null, on('bank') ? field('Bank reference', bankRef) : null,
-      (C.S.shop.tillNo || C.S.shop.paybillNo) ? h('small', { class: 'hint' }, 'M-Pesa: ' + C.payInfoText()) : null,
+      Object.entries(pickTo).map(([k, el]) => field('Paid to which ' + C.payName(k) + ' account?', el)),
+      C.payInfoText() ? h('small', { class: 'hint' }, 'Customers pay to: ' + C.payInfoText()) : null,
       tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,
       h('hr'),
       h('div', { class: 'cust' }, h('b', {}, t('Customer (optional, for receipt)')),

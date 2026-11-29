@@ -10,7 +10,7 @@ const call = (path, body) => Sync.api(path, body || {});
 export async function publishShop() {
   const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
   const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '' }));
-  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: s.payInfo ? 'Pay to ' + s.payInfo + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', items });
+  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', items });
   await db.setSetting('onlineUrl', r.url);
   // photos: only the ones that changed since the last publish, one small request each
   const sent = (await db.getSetting('onlinePhotos', {})) || {};
@@ -86,7 +86,7 @@ export async function onlinePanel() {
     h('div', { class: 'ordh' }, h('b', {}, o.id + ' · ' + o.name), h('span', { class: 'tag' }, label[o.status] || o.status), h('b', {}, money(o.total))),
     h('small', {}, showPhone(o.phone) + ' · ' + dateStr(o.created) + ' ' + timeStr(o.created)), h('div', {}, o.items.map((i) => i.name + ' x' + i.qty).join(', ')), h('div', {}, h('small', {}, 'Deliver to: ' + (o.address || '') + (o.note ? ' · ' + o.note : ''))),
     h('div', { class: 'row wrap' },
-      o.status === 'new' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'accepted', 'Hello ' + o.name.split(' ')[0] + ', your order ' + o.id + ' from ' + C.S.shop.name + ' is confirmed. Total ' + money(o.total) + '. ' + (C.S.shop.payInfo ? 'Pay to ' + C.S.shop.payInfo + ' or cash on delivery. ' : '') + 'Thank you.') }, 'Confirm + SMS') : null,
+      o.status === 'new' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'accepted', 'Hello ' + o.name.split(' ')[0] + ', your order ' + o.id + ' from ' + C.S.shop.name + ' is confirmed. Total ' + money(o.total) + '. ' + (C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery. ' : '') + 'Thank you.') }, 'Confirm + SMS') : null,
       o.status === 'accepted' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'ready', 'Your order ' + o.id + ' from ' + C.S.shop.name + ' is ready.') }, 'Ready + SMS') : null,
       o.status === 'new' || o.status === 'accepted' || o.status === 'ready' ? h('button', { class: 'btn sm', onclick: async () => { const m = await import('./sell.js'); m.loadOrder(o); await setStatus(o, 'done'); document.querySelector('.nav button[data-k="sell"]').click(); toast('Order loaded. Charge it when the customer pays.', 4000); } }, 'Make the sale') : null,
       o.status !== 'done' && o.status !== 'cancelled' ? h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Cancel order ' + o.id + '?')) setStatus(o, 'cancelled', 'Sorry, your order ' + o.id + ' from ' + C.S.shop.name + ' could not be filled.'); } }, 'Cancel') : null))) : [h('div', { class: 'empty' }, 'No orders yet. Share your shop link with customers.')]));

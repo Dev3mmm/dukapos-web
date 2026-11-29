@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import * as C from './core.js';
 
-export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config'];
+export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods'];
 export const DEFAULT_URL = 'https://dukapos-sync.mtandaokonnect.workers.dev';
 const state = { cfg: null, hub: null, hubError: '', hubLast: 0, running: false, last: 0, error: '', timer: null, listeners: [] };
 export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked: !!(state.hub && state.hub.url), anyLinked: !!((state.cfg && state.cfg.key) || (state.hub && state.hub.url)), hubError: state.hubError, hubLast: state.hubLast, hubUrl: state.hub && state.hub.url, last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
