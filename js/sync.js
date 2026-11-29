@@ -51,7 +51,7 @@ export async function joinHub(address, key) {
   const k = String(key || '').trim(); if (!k) throw new Error('Type the hub key');
   state.hub = { url: u, key: k, cursor: 0 };
   try { await callAt(u, '/status', {}, k); } catch (e) { state.hub = null; throw new Error(e.status === 401 ? 'That hub key is not right' : 'Could not reach the hub. Is this phone on its wifi or hotspot?'); }
-  await db.setSetting('hub', state.hub); emit(); await syncNow(true);
+  await db.setSetting('hub', state.hub); emit(); await syncNow(true); start();
 }
 export async function leaveHub() { state.hub = null; await db.setSetting('hub', null); state.hubError = ''; emit(); }
 
@@ -59,7 +59,7 @@ export async function activate(serverUrl, code, name) {
   state.cfg = { url: serverUrl || DEFAULT_URL };
   const j = await call('/activate', { code, name });
   state.cfg = { url: serverUrl || DEFAULT_URL, key: j.key, expires: j.expires, name, cursor: 0 };
-  await save(); emit(); await syncNow(true); return j;
+  await save(); emit(); await syncNow(true); start(); return j;
 }
 // Another till or the owner's phone joins the same shop with the key shown on the first device.
 export async function link(serverUrl, key) {
@@ -68,7 +68,7 @@ export async function link(serverUrl, key) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { state.cfg = null; throw new Error(j.error === 'bad key' ? 'That key is not right' : j.error || 'Could not connect'); }
   state.cfg.expires = j.expires; state.cfg.name = j.name;
-  await save(); emit(); await syncNow(true);
+  await save(); emit(); await syncNow(true); start();
 }
 export async function renew(code) { const j = await call('/renew', { code }, state.cfg.key); state.cfg.expires = j.expires; await save(); emit(); return j; }
 export async function unlink() { state.cfg = null; await db.setSetting('cloud', null); state.last = 0; emit(); }
@@ -153,12 +153,15 @@ export async function syncNow(force = false) {
 
 let debounce;
 export function nudge() { clearTimeout(debounce); debounce = setTimeout(() => syncNow(), 2500); }
-export function start(onChange) {
+let onChange;
+// Starts the background sync loop (every 15 s with a shop hub, 60 s with only the cloud). Safe to call again after linking a hub or the cloud.
+export function start(cb) {
+  if (cb) onChange = cb;
   if (state.timer) return;
   const run = async () => { if (await syncNow() && onChange) onChange(); };
-  state.timer = setInterval(run, state.hub && state.hub.url ? 15000 : 60000);
+  const loop = () => { state.timer = setTimeout(async () => { await run(); loop(); }, state.hub && state.hub.url ? 15000 : 60000); };
   addEventListener('online', run);
-  run();
+  run(); loop();
 }
 
 // ---------- M-Pesa STK push (the server holds the shop's Safaricom keys; the till only asks) ----------
