@@ -33,6 +33,8 @@ export async function concerns() {
     const ds = await C.debtors(); const over = ds.filter((d) => C.creditSchedule(d).overdue || (d.creditAt && now - d.creditAt > 30 * 864e5));
     add({ key: 'overdue', tab: 'people', sub: 'credit', level: 'amber', count: over.length, title: over.length + ' customer' + (over.length === 1 ? '' : 's') + ' late paying credit (' + money(Math.round(over.reduce((a, d) => a + d.balance, 0))) + ')', detail: 'Open the credit book to remind them.' });
   }
+  const dom = (await db.getSetting('domainInfo', null)) || {};
+  if (dom.domain && dom.renews) { const d = Math.ceil((dom.renews - now) / 864e5); add({ key: 'domain', tab: 'more', sub: 'online', level: d <= 14 ? 'red' : 'amber', count: d <= 45 ? 1 : 0, title: 'Your web address ' + dom.domain + (d > 0 ? ' renews in ' + d + ' days' : ' needs renewing now'), detail: 'The renewal is about KSh 2,350. Pay it so your online shop stays up.' }); }
   const gone = expiring(0).length; add({ key: 'expired', tab: 'stock', sub: 'exp', level: 'red', count: gone, title: gone + ' expired batch' + (gone === 1 ? '' : 'es') + ' still in stock', detail: 'Write them off so they are not sold.' });
   const soon = expiring(60).length - gone; add({ key: 'expsoon', tab: 'stock', sub: 'exp', level: 'amber', count: soon, title: soon + ' batch' + (soon === 1 ? '' : 'es') + ' expiring within 60 days', detail: '' });
   const low = C.lowStock(); const outs = low.filter((p) => p.stock <= 0).length;

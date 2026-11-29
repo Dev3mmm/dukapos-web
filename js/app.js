@@ -5,7 +5,7 @@ import { startAlerts, showAlerts } from './alerts.js';
 import * as C from './core.js';
 import * as Sync from './sync.js';
 import { t } from './i18n.js';
-import { h, $, toast } from './util.js';
+import { h, $, toast, openLink } from './util.js';
 import { inp } from './ui.js';
 
 const TABS = [
@@ -54,7 +54,7 @@ function shell() {
       h('button', { id: 'bell', class: 'bell', hidden: true, title: 'Needs your attention', onclick: () => showAlerts() }, '0'),
       h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
     h('main', { id: 'main' }), nav,
-    h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm'));
+    h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm · ', h('a', { href: 'https://mtandaokonnect.agency', onclick: (e) => { e.preventDefault(); openLink('https://mtandaokonnect.agency'); } }, 'Mtandao Konnect'), ' · ', h('a', { href: 'https://wa.me/254748440645', onclick: (e) => { e.preventDefault(); openLink('https://wa.me/254748440645?text=' + encodeURIComponent('Hello Mtandao Konnect, I use DukaPOS and need help.')); } }, 'DM or WhatsApp us')));
 }
 
 function loginScreen() {

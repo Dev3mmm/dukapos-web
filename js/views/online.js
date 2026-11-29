@@ -43,7 +43,7 @@ export function watchOrders(onNew) {
   setInterval(tick, 90000); setTimeout(tick, 8000);
 }
 export async function refreshPlan() {
-  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
+  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); await db.setSetting('domainInfo', { domain: j.domain || '', renews: j.domainRenews || 0 }); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
 }
 
 const normWa = (v) => { const d = String(v || '').replace(/[^\d]/g, ''); return d.startsWith('0') ? '254' + d.slice(1) : d; };
@@ -60,10 +60,11 @@ export async function onlinePanel() {
       field('E-commerce activation code', code), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await Sync.renew(code.value); toast('Online shop plan is on'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Activate'))));
     return box;
   }
-  const cfg = (await db.getSetting('onlineCfg', {})) || {}; const url = await db.getSetting('onlineUrl', '');
+  const cfg = (await db.getSetting('onlineCfg', {})) || {}; const url = await db.getSetting('onlineUrl', ''); const dom = (await db.getSetting('domainInfo', {})) || {};
   const f = { wa: inp({ value: cfg.whatsapp || '', inputmode: 'tel', placeholder: 'WhatsApp number, e.g. 0712 345 678' }), open: inp({ type: 'checkbox', checked: cfg.open !== false }), note: inp({ value: cfg.note || '', placeholder: 'e.g. Order before 4pm for same day delivery' }), delivery: inp({ value: cfg.delivery || '', placeholder: 'e.g. Delivery KSh 150 within town' }) };
   const link = h('div', { class: 'hubbox' }, url ? h('a', { href: url, target: '_blank', rel: 'noopener' }, url) : 'Not published yet');
-  add(box, h('div', { class: 'card' }, h('h4', {}, 'Your online shop'), link,
+  add(box, h('div', { class: 'card warnbox' }, h('b', {}, 'Good to know about your web address'), h('p', {}, 'A web address of your own (like yourshop.co.ke) is paid to the domain registrar every year. After the first year it renews at about KSh 2,350 a year, so keep that money aside.' + (dom.domain ? ' Yours: ' + dom.domain + (dom.renews ? ', renews on ' + new Date(dom.renews).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) + '.' : '.') : ''))),
+    h('div', { class: 'card' }, h('h4', {}, 'Your online shop'), link,
     h('label', { class: 'chk' }, f.open, h('span', {}, 'Taking orders now')), field('Your WhatsApp number (shows an "Order on WhatsApp" button)', f.wa), field('Note shown on the page', f.note), field('Delivery information', f.delivery),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await db.setSetting('onlineCfg', { open: f.open.checked, note: f.note.value, delivery: f.delivery.value, whatsapp: normWa(f.wa.value) }); const r = await publishShop(); toast('Published ' + r.count + ' products'); redraw(); } catch (er) { toast(er.message, 4500); e.target.disabled = false; } } }, 'Publish now'),
