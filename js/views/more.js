@@ -7,7 +7,7 @@ import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 import * as esc from '../escpos.js';
 import { checkUpdate, downloadUpdate } from '../update.js';
-import { teamPanel, messagesPanel, hubCard } from './team.js';
+import { teamPanel, messagesPanel, hubCard, smsPhoneCard } from './team.js';
 import { methodsCard } from './paymethods.js';
 import { onlinePanel } from './online.js';
 window.__esc = esc;
@@ -116,6 +116,7 @@ async function settingsPanel() {
     methodsCard(),
     cloudCard(),
     hubCard(),
+    smsPhoneCard(),
     stkCard(),
     h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),

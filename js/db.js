@@ -1,6 +1,6 @@
 // Tiny IndexedDB layer. Every write stamps updatedAt + _dirty so a later cloud sync can push only changes.
 const DB_NAME = 'dukapos';
-const DB_VER = 5;
+const DB_VER = 6;
 const STORES = {
   products: { keyPath: 'id', indexes: ['barcode', 'name'] },
   sales: { keyPath: 'id', indexes: ['ts', 'customerId'] },
@@ -17,6 +17,7 @@ const STORES = {
   config: { keyPath: 'id' },
   photos: { keyPath: 'id' },
   paymethods: { keyPath: 'id' },
+  smsq: { keyPath: 'id', indexes: ['status'] },
   settings: { keyPath: 'key' },
 };
 

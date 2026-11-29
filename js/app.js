@@ -1,6 +1,7 @@
 import { offerUpdate } from './update.js';
 import { syncCatalog } from './catalog.js';
 import { mailBadge } from './views/team.js';
+import { startAlerts, showAlerts } from './alerts.js';
 import * as C from './core.js';
 import * as Sync from './sync.js';
 import { t } from './i18n.js';
@@ -15,6 +16,12 @@ const TABS = [
   ['more', 'More', () => import('./views/more.js')],
 ];
 const app = $('#app');
+window.dukaGo = (k, sub) => go(k, sub);
+// Where a phone notification takes you when tapped.
+window.dukaRoute = (r) => {
+  if (r === 'messages') go('more', 'messages'); else if (r === 'sms') go('more', 'outbox'); else if (r === 'orders') go('more', 'online');
+  else if (r === 'losses') { window.__moneyView = 'losses'; go('money'); } else if (r === 'stock') { window.__stockFilter = 'exp'; go('stock'); } else showAlerts();
+};
 let current = 'sell';
 let deferredInstall;
 
@@ -44,6 +51,7 @@ function shell() {
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; inst.hidden = false; });
   app.replaceChildren(
     h('header', { class: 'top' }, h('b', { class: 'brand' }, C.S.shop.name), h('span', { class: 'role' }, C.S.user ? C.S.user.name : C.S.role), net, inst,
+      h('button', { id: 'bell', class: 'bell', hidden: true, title: 'Needs your attention', onclick: () => showAlerts() }, '0'),
       h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
     h('main', { id: 'main' }), nav,
     h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm'));
@@ -83,7 +91,7 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
-  offerUpdate(); mailBadge(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
+  offerUpdate(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
   if (Sync.status().anyLinked) {
     Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });

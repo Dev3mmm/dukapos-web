@@ -86,6 +86,7 @@ export async function boot() {
     paybillNo: await db.getSetting('paybillNo', ''),
     paybillAcc: await db.getSetting('paybillAcc', ''),
     bankInfo: await db.getSetting('bankInfo', ''),
+    smsGateway: await db.getSetting('smsGateway', ''),
   };
   setLang(state.shop.lang);
   if (!state.shop.device) {
@@ -98,7 +99,7 @@ export async function boot() {
   await loadMethods();
 }
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
-const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo'];
+const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway'];
 const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
 export async function applyConfig(rec) {
   for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); }
@@ -525,12 +526,40 @@ export async function outboxList() { return (await db.all('outbox')).sort((a, b)
 
 // Hand queued texts to the Android app (one at a time, paced there). No bridge = texts wait for manual send.
 export async function flushOutbox() {
-  const B = window.AndroidBridge; if (!B || !B.sendSms) return 0;
+  const B = window.AndroidBridge;
+  if (!B || !B.sendSms) return relayOut();
   const q = (await db.byIndex('outbox', 'status', 'queued')).sort((a, b) => a.ts - b.ts).slice(0, 25);
   for (const m of q) { m.status = 'sending'; await db.put('outbox', m); B.sendSms(m.id, m.phone, m.text); }
   return q.length;
 }
+// A computer has no SIM: its texts go to the phone chosen as the shop's SMS phone (shop.smsGateway), which sends them and reports back.
+async function relayOut() {
+  if (!state.shop.smsGateway) return 0;
+  if (!(await db.getSetting('hub', null)) && !(await db.getSetting('cloud', null))) return 0;
+  const q = (await db.byIndex('outbox', 'status', 'queued')).sort((a, b) => a.ts - b.ts).slice(0, 25);
+  for (const m of q) {
+    await db.put('smsq', { id: m.id, phone: m.phone, text: m.text, type: m.type, ts: m.ts, status: 'queued', from: state.shop.device, gateway: state.shop.smsGateway });
+    m.status = 'relayed'; await db.put('outbox', m);
+  }
+  return q.length;
+}
+// On the SMS phone: send what other devices asked for.
+export async function processRelay() {
+  const B = window.AndroidBridge; if (!B || !B.sendSms || !state.shop.smsGateway || state.shop.smsGateway !== state.shop.device) return 0;
+  const q = (await db.all('smsq')).filter((m) => m.status === 'queued' && m.from !== state.shop.device).sort((a, b) => a.ts - b.ts).slice(0, 25);
+  for (const m of q) { m.status = 'sending'; await db.put('smsq', m); B.sendSms('q:' + m.id, m.phone, m.text); }
+  return q.length;
+}
+// On the computer: copy the SMS phone's answer (sent / failed) back to the local outbox.
+export async function relayStatus() {
+  for (const m of await db.all('smsq')) {
+    if (m.from !== state.shop.device || (m.status !== 'sent' && m.status !== 'failed')) continue;
+    const o = await db.get('outbox', m.id);
+    if (o && o.status === 'relayed') { o.status = m.status; o.err = m.err || ''; o.sentAt = m.sentAt || Date.now(); await db.put('outbox', o); }
+  }
+}
 export async function smsResult(id, ok, err) {
+  if (String(id).startsWith('q:')) { const m = await db.get('smsq', String(id).slice(2)); if (!m) return; m.status = ok ? 'sent' : 'failed'; m.err = err || ''; m.sentAt = Date.now(); await db.put('smsq', m); return; }
   const m = await db.get('outbox', id); if (!m) return;
   m.status = ok ? 'sent' : 'failed'; m.err = err || ''; m.sentAt = Date.now(); await db.put('outbox', m);
 }

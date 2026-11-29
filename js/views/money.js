@@ -70,6 +70,7 @@ function delta(now, before) {
 }
 
 export async function render() {
+  if (window.__moneyView) { view = window.__moneyView; window.__moneyView = ''; }
   const per = C.periods();
   const data = await Promise.all(per.map(([, a, b]) => C.stats(a, b)));
   const owed = (await C.debtors()).reduce((a, d) => a + d.balance, 0);

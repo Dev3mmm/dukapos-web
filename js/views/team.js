@@ -5,13 +5,7 @@ import * as Sync from '../sync.js';
 import { h, add, money, toast, dateStr, timeStr, startOfDay } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 
-export function mailBadge() {
-  C.unreadCount().then((n) => {
-    const b = document.querySelector('.nav button[data-k="more"]'); if (!b) return;
-    let d = b.querySelector('.badge');
-    if (n) { if (!d) { d = h('em', { class: 'badge' }); b.append(d); } d.textContent = String(n); } else if (d) d.remove();
-  }).catch(() => {});
-}
+export function mailBadge() { import('../alerts.js').then((m) => m.refresh()).catch(() => {}); }
 
 // Every sale one seller made in a period, newest first.
 export async function sellerSales(sellerKey, from, to) {
@@ -72,17 +66,37 @@ export async function messagesPanel() {
 
 // ---------- the shop hub ----------
 const B = () => window.AndroidBridge;
+// Which phone sends the texts for the computer (and for any device without a SIM).
+export function smsPhoneCard() {
+  const card = h('div', { class: 'card', id: 'smsphone-card' }, h('h4', {}, 'Texts from a computer'));
+  const redraw = () => card.replaceWith(smsPhoneCard());
+  const sh = C.S.shop; const native = !!(B() && B().sendSms); const mine = sh.smsGateway && sh.smsGateway === sh.device;
+  card.append(h('p', {}, 'A computer cannot send SMS by itself. Pick ONE phone to send them: the computer hands its texts (receipts, credit reminders, supplier orders) to that phone over the shop hub or the cloud, and the phone sends them from its SIM.'));
+  if (native) {
+    card.append(mine ? h('p', { class: 'ok' }, 'This phone sends the texts for the other devices.') : h('p', {}, sh.smsGateway ? 'Texts are now sent by phone ' + sh.smsGateway + '.' : 'No phone is chosen yet.'),
+      h('div', { class: 'row' }, mine ? h('button', { class: 'btn ghost danger', onclick: async () => { await C.saveShop({ smsGateway: '' }); redraw(); } }, 'Stop sending for other devices')
+        : h('button', { class: 'btn', onclick: async () => { await C.saveShop({ smsGateway: sh.device }); toast('This phone will send the texts'); redraw(); } }, 'Use this phone to send the texts')),
+      h('small', {}, 'Keep this phone with airtime or an SMS bundle, SMS permission on, and the app running (turn off battery saving for DukaPOS).'));
+  } else {
+    card.append(sh.smsGateway ? h('p', { class: 'ok' }, 'Texts from this computer are sent by phone ' + sh.smsGateway + '. They show as sent in the SMS outbox once the phone has sent them.')
+      : h('p', { class: 'bad' }, 'No phone is chosen to send texts yet. On the phone: More > Settings > Texts from a computer > "Use this phone to send the texts". It must be joined to the same hub as this computer.'));
+  }
+  return card;
+}
+
 export function hubCard() {
   const card = h('div', { class: 'card', id: 'hub-card' }, h('h4', {}, 'Shop hub (no internet needed)'));
   const redraw = () => card.replaceWith(hubCard());
   const st = Sync.status(); const native = !!(B() && B().hubStart);
   card.append(h('p', {}, 'Several sellers, one shop: pick ONE phone to be the hub. The other phones join its wifi or hotspot and sync with it, so every seller sees the same stock and sales even with no internet.'));
   let info = null; if (native) { try { info = JSON.parse(B().hubInfo()); } catch { info = null; } }
+  if (!native) card.append(h('div', { class: 'hubbox' }, h('b', {}, 'Using this on a computer'), h('div', {}, '1. Make a phone the hub (see the DukaPOS app on it) and turn on its hotspot, or put both on the same wifi.'), h('div', {}, '2. On the computer, open the address shown on the phone, for example http://192.168.43.1:8765, in Chrome or Edge. Nothing to install.'), h('div', {}, '3. Type the hub key below. Then choose the phone that sends the texts (next card).')));
   if (native) {
     if (info && info.running) {
       card.append(h('p', { class: 'ok' }, 'This phone is the hub and is running.'),
         h('div', { class: 'hubbox' }, h('div', {}, 'Address: ', h('b', {}, (info.ips.length ? info.ips : ['(turn on hotspot or wifi)']).map((ip) => ip + ':' + info.port).join('  or  '))), h('div', {}, 'Key: ', h('b', {}, info.key))),
         h('small', {}, 'Turn on this phone\'s mobile hotspot (or use the shop wifi). On each seller phone: More > Settings > Shop hub > Join, then type the address and key.'),
+        h('div', { class: 'hubbox' }, h('b', {}, 'On a computer: '), 'open ', h('b', {}, (info.ips[0] ? 'http://' + info.ips[0] + ':' + info.port : 'http://<phone address>:' + info.port)), ' in Chrome or Edge (same wifi or this hotspot), then type the key. Nothing to install.'),
         h('div', { class: 'row' }, h('button', { class: 'btn ghost danger', onclick: async () => { B().hubStop(); await Sync.leaveHub(); redraw(); } }, 'Stop being the hub')));
     } else {
       card.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => {
@@ -94,7 +108,7 @@ export function hubCard() {
       card.append(h('p', { class: st.hubError ? 'bad' : 'ok' }, st.hubError || 'Joined ' + st.hubUrl + (st.hubLast ? ', last synced ' + timeStr(st.hubLast) : '')),
         h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => { await Sync.syncNow(true); redraw(); } }, 'Sync now'), h('button', { class: 'btn ghost danger', onclick: async () => { await Sync.leaveHub(); redraw(); } }, 'Leave the hub')));
     } else {
-      const a = inp({ placeholder: 'Hub address, e.g. 192.168.43.1:8765' }); const k = inp({ placeholder: 'Hub key', style: 'text-transform:uppercase' });
+      const a = inp({ placeholder: 'Hub address, e.g. 192.168.43.1:8765' }); Sync.hubOrigin().then((o) => { if (o && !a.value) a.value = o; }); const k = inp({ placeholder: 'Hub key', style: 'text-transform:uppercase' });
       card.append(field('Hub address', a), field('Hub key', k), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await Sync.joinHub(a.value, k.value.toUpperCase()); toast('Joined the shop hub. Loading the shop...'); setTimeout(() => location.reload(), 700); } catch (er) { toast(er.message, 4500); e.target.disabled = false; } } }, 'Join the hub')));
     }
   }

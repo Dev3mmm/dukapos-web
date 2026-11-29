@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import * as C from './core.js';
 
-export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods'];
+export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq'];
 export const DEFAULT_URL = 'https://dukapos-sync.mtandaokonnect.workers.dev';
 const state = { cfg: null, hub: null, hubError: '', hubLast: 0, running: false, last: 0, error: '', timer: null, listeners: [] };
 export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked: !!(state.hub && state.hub.url), anyLinked: !!((state.cfg && state.cfg.key) || (state.hub && state.hub.url)), hubError: state.hubError, hubLast: state.hubLast, hubUrl: state.hub && state.hub.url, last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
@@ -23,7 +23,12 @@ export const url = () => (state.cfg && state.cfg.url) || DEFAULT_URL;
 // A page served over https cannot call a plain http address on the shop network, so the Android app makes those calls natively.
 const lanWait = new Map(); let lanSeq = 0;
 window.onLanResult = (id, status, text) => { const w = lanWait.get(id); if (w) { lanWait.delete(id); w(status, text); } };
-const isLan = (u) => /^http:\/\//i.test(u);
+// An http address on the shop network cannot be called from the https app page, so the Android app does it. A computer that opened the phone's own page (same origin) can call it directly.
+const isLan = (u) => /^http:\/\//i.test(u) && !(location.origin && u.startsWith(location.origin));
+export async function hubOrigin() {
+  if (location.protocol !== 'http:' || window.AndroidBridge) return '';
+  try { const j = await (await fetch('/hub.json', { cache: 'no-store' })).json(); return j && j.hub ? location.host : ''; } catch { return ''; }
+}
 function lanPost(u, body, key) {
   const B = window.AndroidBridge;
   if (!B || !B.lanPost) return Promise.reject(new Error('The shop hub needs the Android app'));
@@ -146,7 +151,8 @@ export async function syncNow(force = false) {
       state.error = e.status === 402 ? 'Cloud plan expired. The till still works offline.' : e.status === 401 ? 'Shop key no longer valid' : navigator.onLine ? 'Sync problem: ' + e.message : 'Offline';
     }
   } else if (cloud) state.error = 'Offline';
-  if (touched) { await C.recomputeStock(); await C.loadWaiters(); await C.loadStaff(); }
+  if (touched) { await C.recomputeStock(); await C.loadWaiters(); await C.loadStaff(); await C.loadMethods(); }
+  try { await C.relayStatus(); await C.processRelay(); } catch { /* next round */ }
   state.running = false; emit();
   return touched;
 }
