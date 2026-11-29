@@ -3,7 +3,7 @@ import * as C from '../core.js';
 import * as db from '../db.js';
 import * as Sync from '../sync.js';
 import { h, add, money, toast, dateStr, timeStr, showPhone } from '../util.js';
-import { modal, field, inp, sel, confirmBox } from '../ui.js';
+import { modal, field, inp, sel, confirmBox, settingsLink } from '../ui.js';
 
 const call = (path, body) => Sync.api(path, body || {});
 
@@ -49,7 +49,7 @@ export async function refreshPlan() {
 export async function onlinePanel() {
   const box = h('div', {});
   const redraw = () => box.parentNode.parentNode.refresh();
-  if (!Sync.status().linked) { add(box, h('div', { class: 'card' }, h('h4', {}, 'Online shop'), h('p', {}, 'The online shop is part of the e-commerce plan. First turn on cloud sync in Settings, then add an e-commerce activation code here.'))); return box; }
+  if (!Sync.status().linked) { add(box, h('div', { class: 'card' }, h('h4', {}, 'Online shop'), h('p', {}, 'The online shop is part of the e-commerce plan. First turn on cloud sync in Settings ', settingsLink('(click here to open it)', 'cloud-card'), ', then come back and add an e-commerce activation code here.'))); return box; }
   const plan = await refreshPlan();
   if (plan !== 'shop') {
     const code = inp({ placeholder: 'E-commerce code DUKA-XXXX-XXXX' });

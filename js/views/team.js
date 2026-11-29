@@ -73,7 +73,7 @@ export async function messagesPanel() {
 // ---------- the shop hub ----------
 const B = () => window.AndroidBridge;
 export function hubCard() {
-  const card = h('div', { class: 'card' }, h('h4', {}, 'Shop hub (no internet needed)'));
+  const card = h('div', { class: 'card', id: 'hub-card' }, h('h4', {}, 'Shop hub (no internet needed)'));
   const redraw = () => card.replaceWith(hubCard());
   const st = Sync.status(); const native = !!(B() && B().hubStart);
   card.append(h('p', {}, 'Several sellers, one shop: pick ONE phone to be the hub. The other phones join its wifi or hotspot and sync with it, so every seller sees the same stock and sales even with no internet.'));

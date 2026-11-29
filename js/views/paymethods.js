@@ -4,7 +4,7 @@ import { h, toast } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 
 export function methodsCard() {
-  const card = h('div', { class: 'card' }, h('h4', {}, 'Payment methods'));
+  const card = h('div', { class: 'card', id: 'methods-card' }, h('h4', {}, 'Payment methods'));
   const redraw = () => card.replaceWith(methodsCard());
   card.append(h('p', {}, 'The ways customers can pay you. These appear in the till, on receipts, in credit reminder texts and on your online shop. Tick "Tell customers" for the ones they should see.'));
   for (const m of C.S.methods) {

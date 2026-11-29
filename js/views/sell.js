@@ -1,6 +1,6 @@
 import * as C from '../core.js';
 import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
-import { modal, field, inp, sel, askPin, confirmBox } from '../ui.js';
+import { modal, field, inp, sel, askPin, confirmBox, gotoSettings } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode } from '../lookup.js';
 import { receiptBytes, toBase64 } from '../escpos.js';
@@ -198,10 +198,7 @@ export function render() {
     // --- M-Pesa STK push: the customer gets the PIN prompt on their own phone ---
     const stkMsg = h('div', { class: 'stkmsg' });
     const stkBtn = h('button', { class: 'btn', onclick: () => startStk() }, 'Ask customer to pay by M-Pesa (STK push)');
-    const openSettings = h('button', { class: 'link', hidden: true, onclick: () => {
-      close(); const nav = document.querySelector('.nav button[data-k=more]'); if (nav) nav.click();
-      setTimeout(() => { const b = [...document.querySelectorAll('.subtabs button')].find((x) => /Settings/.test(x.textContent)); if (b) b.click(); }, 700);
-    } }, 'Open Settings');
+    const openSettings = h('button', { class: 'link', hidden: true, onclick: () => { close(); gotoSettings(Sync.status().linked ? 'stk-card' : 'cloud-card'); } }, 'Click here to open it in Settings');
     const stkBox = h('div', { class: 'stk' }, stkBtn, stkMsg, openSettings);
     let stkOk = false;
     const stkWhy = () => (!navigator.onLine ? 'No internet right now. STK push needs a connection; you can still type the M-Pesa code by hand.'

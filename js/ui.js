@@ -62,3 +62,19 @@ window.dukaBack = () => {
   if (btn) { btn.click(); return true; }
   top.remove(); return true;
 };
+
+// Jumps to More > Settings and scrolls to one card (cloud-card, stk-card, hub-card, methods-card). Used by every "turn this on in Settings" message.
+export function gotoSettings(id) {
+  document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+  const more = document.querySelector('.nav button[data-k="more"]'); if (more) more.click();
+  let tries = 0;
+  const step = () => {
+    const tab = document.querySelector('.subtabs [data-k="settings"]');
+    if (tab && !document.getElementById(id)) tab.click();
+    const el = document.getElementById(id);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); return; }
+    if (++tries < 25) setTimeout(step, 200);
+  };
+  setTimeout(step, 150);
+}
+export const settingsLink = (text, id) => h('button', { class: 'link', type: 'button', onclick: () => gotoSettings(id) }, text);

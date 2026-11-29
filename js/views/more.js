@@ -1,7 +1,7 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, download, isoDate, printReceipt } from '../util.js';
-import { modal, field, inp, sel, subtabs, confirmBox, askPin } from '../ui.js';
+import { modal, field, inp, sel, subtabs, confirmBox, askPin, settingsLink } from '../ui.js';
 import { receiptHtml, showReceipt, doPrint } from './sell.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
@@ -124,7 +124,7 @@ async function settingsPanel() {
       connected ? h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: async (e) => { e.target.disabled = true; const u = await checkUpdate(); e.target.disabled = false; if (!u) return toast('Could not check. Are you online?', 3500); if (!u.newer) return toast('You have the latest version (' + u.current + ')', 3500); if (await confirmBox('Version ' + u.latest + ' is ready' + (u.notes ? ': ' + u.notes : '') + '. Download it now? Open the file when it finishes to install. Your shop data stays.')) downloadUpdate(u.url); } }, 'Check for updates')) : null));
 }
 function cloudCard() {
-  const st = Sync.status(); const card = h('div', { class: 'card' }, h('h4', {}, 'Cloud sync (paid add-on)'));
+  const st = Sync.status(); const card = h('div', { class: 'card', id: 'cloud-card' }, h('h4', {}, 'Cloud sync (paid add-on)'));
   const redraw = () => { const n = cloudCard(); card.replaceWith(n); };
   const urlIn = inp({ value: Sync.url(), placeholder: 'https://… (cloud address)' });
   if (!st.linked) {
@@ -148,8 +148,8 @@ function cloudCard() {
   return card;
 }
 function stkCard() {
-  const card = h('div', { class: 'card' }, h('h4', {}, 'M-Pesa STK push'));
-  if (!Sync.status().linked) { card.append(h('p', {}, 'Turn on cloud sync above first. STK push needs the internet and the cloud plan: the customer gets a PIN prompt on their own phone and the M-Pesa code fills in by itself.')); return card; }
+  const card = h('div', { class: 'card', id: 'stk-card' }, h('h4', {}, 'M-Pesa STK push'));
+  if (!Sync.status().linked) { card.append(h('p', {}, 'Turn on cloud sync above first ', settingsLink('(click here)', 'cloud-card'), '. STK push needs the internet and the cloud plan: the customer gets a PIN prompt on their own phone and the M-Pesa code fills in by itself.')); return card; }
   const box = h('div', {}); card.append(box);
   const f = { env: sel([['sandbox', 'Sandbox (testing, no real money)'], ['live', 'Live (real money)']], 'sandbox'), type: sel([['till', 'Till number (Buy Goods)'], ['paybill', 'Paybill']], 'till'),
     key: inp({ placeholder: 'Consumer key' }), secret: inp({ type: 'password', placeholder: 'Consumer secret' }), shortcode: inp({ inputmode: 'numeric', placeholder: 'Business shortcode (store or paybill number)' }),
