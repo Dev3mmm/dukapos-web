@@ -114,6 +114,7 @@ export async function saveStaff(m) {
   m.name = String(m.name || '').trim(); m.pin = String(m.pin || '').trim();
   if (!m.name) throw new Error('Name needed');
   if (!/^\d{4,8}$/.test(m.pin)) throw new Error('PIN must be 4 to 8 digits');
+  if (!state.shop.ownerPin) throw new Error('Set an owner PIN first (More > Settings > Staff PINs), so you can still sign in as the owner once sellers have PINs');
   if (m.pin === state.shop.ownerPin || m.pin === state.shop.cashierPin || state.staff.some((x) => x.pin === m.pin && x.id !== m.id)) throw new Error('Another person already uses that PIN');
   await db.put('staff', m); await loadStaff(); return m;
 }
