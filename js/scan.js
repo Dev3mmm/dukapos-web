@@ -120,7 +120,22 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     startWeb();
   }
   if (native) startNative(); else startWeb();
+  // A page opened from the shop hub (http://192.168...) is not a secure page, so the browser refuses the live camera.
+  // Fallback: the phone's own camera app takes one picture of the barcode, and the page reads the number from it.
+  function startPhotoScan() {
+    const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+    const btn = h('button', { class: 'btn big-btn', type: 'button', onclick: () => file.click() }, 'Take a photo of the barcode');
+    status.textContent = 'Over the shop wifi the browser blocks the live camera. Take a photo of the barcode instead, or use the DukaPOS app for live scanning.';
+    video.replaceWith(h('div', { class: 'c', style: 'padding:1em' }, btn, file));
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; file.value = ''; if (!f) return;
+      status.textContent = 'Reading the photo...';
+      const code = await decodeStill(f);
+      if (code) handle(code); else status.textContent = 'Could not read a barcode. Come closer, keep it flat and sharp, and try again.';
+    });
+  }
   async function startWeb() {
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return startPhotoScan();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       video.srcObject = stream; await video.play();
@@ -166,6 +181,26 @@ export function openScanner({ continuous = false, onCode, search, pick, create, 
     }
   }
   return { close };
+}
+
+// Reads one barcode from a picture file: the browser's detector when it has one, otherwise ZXing at two sizes.
+async function decodeStill(file) {
+  let bmp; try { bmp = await createImageBitmap(file); } catch { return ''; }
+  if ('BarcodeDetector' in window) {
+    try { const det = new window.BarcodeDetector({ formats: FORMATS }); const r = await det.detect(bmp); if (r.length) return r[0].rawValue; } catch { /* try ZXing */ }
+  }
+  try {
+    await loadZxing(); const Z = window.ZXing; const hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.ITF, Z.BarcodeFormat.QR_CODE]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    const reader = new Z.MultiFormatReader(); reader.setHints(hints);
+    for (const maxW of [1280, 800, 1800]) {
+      const w = Math.min(bmp.width, maxW), hgt = Math.round(w * bmp.height / bmp.width); const cv = document.createElement('canvas'); cv.width = w; cv.height = hgt;
+      const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0, w, hgt);
+      try { const lum = new Z.RGBLuminanceSource(toGray(cx.getImageData(0, 0, w, hgt)), w, hgt); return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(lum))).getText(); } catch { /* next size */ }
+    }
+  } catch { /* library missing */ }
+  return '';
 }
 
 function toGray(img) {

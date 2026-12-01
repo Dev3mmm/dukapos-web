@@ -32,6 +32,15 @@ export function logoFromFile(file) {
 
 // Opens the camera in a box, shows what it sees, and returns a small JPEG data URL when "Take photo" is pressed (null if cancelled or no camera).
 export function cameraPhoto() {
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    // Opened over the shop wifi (plain http): the browser blocks the live camera, but a file box with "capture" opens the phone's own camera app.
+    return new Promise((resolve) => {
+      const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*'; f.setAttribute('capture', 'environment');
+      f.addEventListener('change', async () => { try { resolve(f.files[0] ? await photoFromFile(f.files[0]) : null); } catch { resolve(null); } });
+      f.addEventListener('cancel', () => resolve(null));
+      f.click();
+    });
+  }
   return new Promise((resolve) => {
     let stream = null; let done = false;
     const video = h('video', { playsinline: true, muted: true, autoplay: true, style: 'width:100%;max-height:60vh;background:#000;border-radius:.5rem' });
