@@ -26,7 +26,7 @@ export function render() {
     ['exp', 'Expiring', (p) => expIds().has(p.id)], ['noprice', 'No price', (p) => !(p.price > 0)], ['nocost', 'No cost', (p) => !(p.cost > 0)], ['nophoto', 'No photo', (p) => !withPhoto.has(p.id)], ['nocat', 'No category', (p) => !p.category]];
   const expIds = () => new Set(expiring(60).map((x) => x.p.id));
   const FIX = new Set(['noprice', 'nocost', 'nophoto', 'nocat']);
-  const chips = h('div', { class: 'chips' });
+  const chips = h('div', { class: 'chips scroll' });
   const drawChips = () => chips.replaceChildren(...FILTERS.filter(([k]) => C.can('cost') || (k !== 'nocost')).map(([k, label, fn]) => {
     const n = k === 'all' ? '' : C.S.products.filter(fn).length; if (FIX.has(k) && !n && filter !== k) return null;
     return h('button', { class: 'chip' + (filter === k ? ' on' : ''), onclick: () => { filter = k; page = 0; draw(); } }, label + (n !== '' && (FIX.has(k) || k === 'low' || k === 'out') ? ' (' + n + ')' : ''));
@@ -59,8 +59,7 @@ export function render() {
     const rows = rowsNow();
     const val = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.cost, 0);
     const retail = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.price, 0);
-    stat.replaceChildren(h('span', {}, rows.length + ' of ' + C.S.products.length + ' products'), h('span', {}, C.can('cost') ? 'Stock at cost ' + money(val) : ''), h('span', {}, C.can('cost') ? 'at selling ' + money(retail) : ''),
-      rows.length && C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => bulkCategory(rows) }, 'Set category for these ' + rows.length) : null);
+    stat.replaceChildren(h('span', {}, rows.length + ' of ' + C.S.products.length + ' products'), C.can('cost') ? h('span', {}, 'cost ' + money(val) + ' · selling ' + money(retail)) : null);
     // Sizes of one product are shown as one line that opens to its sizes; searching or filtering opens them all.
     const units = []; const seen = new Set();
     for (const p of rows) { if (p.family) { if (seen.has(p.family)) continue; seen.add(p.family); units.push({ fam: p.family, members: rows.filter((x) => x.family === p.family), p }); } else units.push({ p }); }
@@ -71,9 +70,9 @@ export function render() {
       if ((group || cat) && (p.category || '').trim().toLowerCase() !== lastCat) { lastCat = (p.category || '').trim().toLowerCase(); out.push(h('div', { class: 'cathead' }, (lastCat ? (sorted.find((k) => k.toLowerCase() === lastCat) || p.category) : 'No category') + ' (' + rows.filter((x) => (x.category || '').trim().toLowerCase() === lastCat).length + ')')); }
       if (!u.fam) { out.push(row(p)); continue; }
       const open = expandAll || openFam.has(u.fam); const all = C.membersOf(u.fam); const prices = all.map((x) => x.price).filter((v) => v > 0);
-      out.push(h('div', { class: 'prow fam' }, h('div', { class: 'pmain' }, h('b', {}, u.fam), h('small', {}, all.length + ' sizes' + (prices.length ? ' · ' + (Math.min(...prices) === Math.max(...prices) ? money(prices[0]) : money(Math.min(...prices)) + ' to ' + money(Math.max(...prices))) : ''))),
-        h('div', { class: 'pnum' }, h('small', {}, all.reduce((a, x) => a + Math.max(0, x.stock), 0) + ' in stock')),
-        h('div', { class: 'pact' }, expandAll ? null : h('button', { class: 'btn sm ghost', onclick: () => { if (openFam.has(u.fam)) openFam.delete(u.fam); else openFam.add(u.fam); draw(); } }, open ? 'Hide sizes' : 'Show sizes'), C.can('edit') ? h('button', { class: 'btn sm', onclick: () => openVariants({ family: u.fam }, draw) }, 'Edit sizes') : null)));
+      out.push(h('div', { class: 'srow fam' }, h('div', { class: 'sinfo' }, h('b', {}, u.fam), h('small', {}, all.length + ' types' + (prices.length ? ' · ' + (Math.min(...prices) === Math.max(...prices) ? money(prices[0]) : money(Math.min(...prices)) + ' to ' + money(Math.max(...prices))) : ''))),
+        h('div', { class: 'sright' }, h('small', {}, all.reduce((a, x) => a + Math.max(0, x.stock), 0) + ' in stock')),
+        h('div', { class: 'sacts' }, expandAll ? null : h('button', { class: 'btn sm ghost', 'aria-label': 'Show or hide the types', onclick: () => { if (openFam.has(u.fam)) openFam.delete(u.fam); else openFam.add(u.fam); draw(); } }, open ? '\u25B2' : '\u25BC'), C.can('edit') ? h('button', { class: 'btn sm', 'aria-label': 'Edit the types', onclick: () => openVariants({ family: u.fam }, draw) }, '\u270E') : null)));
       if (open) for (const m of u.members) out.push(row(m, true));
     }
     list.replaceChildren(...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
@@ -90,13 +89,15 @@ export function render() {
   }
   const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
   const gapTags = (p) => (FIX.has(filter) ? [!(p.price > 0) && 'no price', !(p.cost > 0) && C.can('cost') && 'no cost', !withPhoto.has(p.id) && 'no photo', !p.category && 'no category'].filter(Boolean).join(', ') : '');
-  const row = (p, sub = false) => h('div', { class: 'prow' + (sub ? ' sub' : '') + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
-    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')), p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, gapTags(p) ? h('small', { class: 'bad' }, 'Missing: ' + gapTags(p)) : null, expTag(p)),
-    h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
-    h('div', { class: 'pact' },
-      h('button', { class: 'btn sm', onclick: () => receive(p) }, t('+ Stock')),
-      C.can('edit') && p.stock > 0 ? h('button', { class: 'btn sm ghost', onclick: () => writeOff(p) }, 'Write off') : null,
-      C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => edit(p) }, t('Edit')) : null));
+  // One compact line per product: name and details on the left, price and stock in the middle, + (receive stock) and edit on the right. Tapping the name also opens it.
+  const row = (p, sub = false) => {
+    const st = p.stock <= 0 ? 'out' : p.stock <= p.minStock ? 'low' : '';
+    const meta = [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ');
+    return h('div', { class: 'srow' + (sub ? ' sub' : '') + (st ? ' ' + st : '') },
+      h('div', { class: 'sinfo', onclick: () => (C.can('edit') ? edit(p) : receive(p)) }, h('b', {}, p.name), meta ? h('small', {}, meta) : null, p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, gapTags(p) ? h('small', { class: 'bad' }, 'Missing: ' + gapTags(p)) : null, expTag(p)),
+      h('div', { class: 'sright' }, h('b', {}, money(p.price)), h('span', { class: 'qty ' + st }, p.stock + ' ' + (p.unit || 'pcs'))),
+      h('div', { class: 'sacts' }, h('button', { class: 'btn sm', 'aria-label': 'Add stock', title: 'Add stock', onclick: () => receive(p) }, '+'), C.can('edit') ? h('button', { class: 'btn sm ghost', 'aria-label': 'Edit', title: 'Edit', onclick: () => edit(p) }, '\u270E') : null));
+  };
 
   async function afterReceive(p, res) {
     if (res.restocked && res.waiting.length) {
@@ -226,7 +227,8 @@ export function render() {
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
         p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
-        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); openVariants(p.family ? { family: p.family } : p, draw); } }, 'Other sizes...') : null,
+        p.id && p.stock > 0 ? h('button', { class: 'btn ghost', onclick: () => { close(); writeOff(p); } }, 'Write off') : null,
+        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); openVariants(p.family ? { family: p.family } : p, draw); } }, 'Other types / sizes...') : null,
         p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', codes: [], name: p.name + ' (variant)', stock: '' }); } }, 'Copy as separate product') : null,
         h('button', { class: 'btn', onclick: save }, t('Save')))));
   }
@@ -274,17 +276,20 @@ export function render() {
     download('products.csv', rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   }
 
+  // Everything that is not a daily action lives in one menu, so the list starts high on a small screen.
+  function menu() {
+    const items = [];
+    const go = (fn) => () => { close(); fn(); };
+    if (C.can('edit')) items.push(['Add a product with types or sizes (brands, models)', () => openVariants(null, draw)]);
+    items.push(['Scan to receive stock', scanReceive], ['Reorder low stock' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : ''), () => openReorder()], ['Suppliers', () => openSuppliers(() => draw())]);
+    if (C.can('edit')) items.push(['Stock take (count the shelves)', stockTake], ['Set one category for the ' + rowsNow().length + ' products now showing', () => bulkCategory(rowsNow())], ['Import from CSV', importCsv]);
+    items.push(['Export to CSV', exportCsv]);
+    const close = modal('Stock', h('div', { class: 'menu' }, items.map(([label, fn]) => h('button', { class: 'btn ghost', onclick: go(fn) }, label))));
+  }
   root.append(
-    h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null, C.can('edit') ? h('button', { class: 'btn ghost', onclick: () => openVariants(null, draw) }, '+ With sizes') : null),
+    h('div', { class: 'stbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, '+ Add') : null, h('button', { class: 'btn ghost', 'aria-label': 'More stock actions', onclick: menu }, '\u22EF')),
     chips,
-    h('div', { class: 'toolbar' }, catSel, h('label', { class: 'chk' }, groupCb, h('span', {}, 'Group by category'))),
-    h('div', { class: 'toolbar wrap' },
-      h('button', { class: 'btn ghost sm', onclick: scanReceive }, t('Scan to receive')),
-      h('button', { class: 'btn ghost sm', onclick: () => openReorder() }, 'Reorder' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : '')),
-      h('button', { class: 'btn ghost sm', onclick: () => openSuppliers(() => draw()) }, 'Suppliers'),
-      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: stockTake }, t('Stock take')) : null,
-      C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: importCsv }, t('Import CSV')) : null,
-      h('button', { class: 'btn ghost sm', onclick: exportCsv }, t('Export'))),
+    h('div', { class: 'catrow' }, catSel, h('label', { class: 'chk' }, groupCb, h('span', {}, 'Group'))),
     stat, list);
   loadPhotos();
   draw();

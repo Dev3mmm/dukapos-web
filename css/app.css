@@ -215,3 +215,16 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .cathead{margin:.8em 0 .2em;padding:.35em .6em;background:var(--g2);color:var(--gd);font-weight:700;border-radius:.4em;position:sticky;top:0}
 .chips{display:flex;flex-wrap:wrap;gap:.35em;margin-bottom:.5em}
 .prow.fam{background:var(--g2);border-radius:.5em;margin-top:.3em}.prow.sub{margin-left:.9em;border-left:3px solid var(--g2);padding-left:.5em}
+
+/* Stock list: compact on a phone */
+.stbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.4em;margin-bottom:.5em;align-items:center}.stbar .search{min-width:0}
+.chips.scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:.4em;padding-bottom:.1em}.chips.scroll::-webkit-scrollbar{display:none}.chips.scroll .chip{white-space:nowrap;flex:none;font-size:.86em;padding:.25em .7em}
+.catrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5em;align-items:center;margin-bottom:.2em}.catrow select{min-height:36px;padding:.3em .5em}
+.stockv .statline{font-size:.78em;padding:.15em .1em;gap:.5em;justify-content:space-between}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.5em;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.4em .5em .4em .6em;margin-bottom:.3em}
+.srow.low{border-left:4px solid var(--amb)}.srow.out{border-left:4px solid var(--red)}
+.sinfo{min-width:0;cursor:pointer}.sinfo b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:.95em;line-height:1.25}.sinfo small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.76em}
+.sright{text-align:right;line-height:1.25}.sright b{display:block;font-size:.95em;white-space:nowrap}.qty{font-size:.8em;color:var(--mut);white-space:nowrap}.qty.low{color:var(--amb);font-weight:700}.qty.out{color:var(--red);font-weight:700}
+.sacts{display:flex;gap:.25em}.sacts .btn{min-width:2.2em;padding:.35em .5em;font-weight:700}
+.srow.fam{background:var(--g2);border-color:var(--g2)}.srow.sub{margin-left:.7em}
+.menu{display:grid;gap:.5em}.menu .btn{text-align:left;justify-content:flex-start;white-space:normal}
