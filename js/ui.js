@@ -36,13 +36,13 @@ export function subtabs(panels, start) {
   return root;
 }
 
-export function confirmBox(msg, yesLabel = 'Yes') {
+export function confirmBox(msg, yesLabel = 'Yes', noLabel = 'Cancel', danger = true) {
   return new Promise((res) => {
     const close = modal('Please confirm', h('div', {},
       h('p', {}, msg),
       h('div', { class: 'row end' },
-        h('button', { class: 'btn ghost', onclick: () => { res(false); close(); } }, 'Cancel'),
-        h('button', { class: 'btn danger', onclick: () => { res(true); close(); } }, yesLabel))), { onClose: () => res(false) });
+        h('button', { class: 'btn ghost', onclick: () => { res(false); close(); } }, noLabel),
+        h('button', { class: 'btn' + (danger ? ' danger' : ''), onclick: () => { res(true); close(); } }, yesLabel))), { onClose: () => res(false) });
   });
 }
 export function askPin(label = 'Owner PIN') {

@@ -92,6 +92,7 @@ export function render() {
     const f = {
       name: inp({ value: p.name || '', placeholder: 'e.g. Blue Band 500g, T-shirt M red, Cement 50kg' }),
       barcode: inp({ value: p.barcode || '', inputmode: 'numeric', placeholder: 'Scan or type (optional)' }),
+      codes: inp({ value: (p.codes || []).join(', '), placeholder: 'Other barcodes of the same item, separated by commas' }),
       category: inp({ value: p.category || '', placeholder: 'e.g. Foods, Paint, Cement' }),
       unit: sel(UNITS.map((u) => [u, u]), p.unit || 'pcs'),
       price: inp({ type: 'number', inputmode: 'decimal', value: p.price || '' }),
@@ -142,14 +143,14 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
         const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; } close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
+      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), field('Other barcodes (same item, different pack or batch)', f.codes, 'Scan any of these at the till and it sells this same product. When a scan finds nothing, choose "It is an existing product" and its code is added here by itself.'), note,
       h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
@@ -161,15 +162,25 @@ export function render() {
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
         p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
-        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', name: p.name + ' (variant)', stock: '' }); } }, 'Copy as variant') : null,
+        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', codes: [], name: p.name + ' (variant)', stock: '' }); } }, 'Copy as variant') : null,
         h('button', { class: 'btn', onclick: save }, t('Save')))));
   }
 
+  // Search box + list; calls onPick with the product tapped.
+  function pickProduct(title, onPick) {
+    const q = inp({ class: 'search', placeholder: 'Type the product name or part number' }); const list = h('div', {});
+    const close = modal(title, h('div', {}, q, list));
+    const drawList = () => list.replaceChildren(...C.findProducts(q.value, 12).map((p) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand, p.barcode].filter(Boolean).join(' · '))), h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => { close(); onPick(p); } }, 'This one')))));
+    q.addEventListener('input', drawList); drawList();
+  }
   function scanReceive() {
     openScanner({ continuous: false, onCode: (code) => {
       const hit = C.findProducts(code, 2);
       if (hit.length === 1) setTimeout(() => receive(hit[0]), 50);
-      else { toast('New barcode, create the product'); setTimeout(() => edit({ barcode: code, unit: 'pcs' }), 50); }
+      else setTimeout(async () => {
+        if (C.S.products.length && await confirmBox('New barcode ' + code + '. Is it another pack of a product you already have (same item, different bar code)?', 'Yes, pick the product', 'No, new product', false)) pickProduct('Which product is barcode ' + code + '?', async (p) => { try { await C.addBarcode(p, code); toast('Saved. ' + code + ' now sells ' + p.name); draw(); receive(C.S.byId.get(p.id) || p); } catch (e) { toast(e.message, 4000); } });
+        else { toast('New barcode, create the product'); edit({ barcode: code, unit: 'pcs' }); }
+      }, 50);
     } });
   }
   function stockTake() {
@@ -186,15 +197,15 @@ export function render() {
       const txt = await f.files[0].text(); const rows = csvParse(txt); if (rows.length < 2) return toast('File is empty');
       const head = rows[0].map((x) => x.trim().toLowerCase());
       const col = (...names) => head.findIndex((x) => names.includes(x));
-      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit'), partNo: col('part no', 'part number', 'partno', 'part'), oeNo: col('oe no', 'oe number', 'oe'), brand: col('brand', 'make'), grade: col('grade'), fits: col('fits', 'fitment', 'vehicle'), loc: col('shelf', 'location', 'bin'), xref: col('replaces', 'cross reference', 'xref') };
+      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit'), codes: col('other barcodes', 'barcodes'), partNo: col('part no', 'part number', 'partno', 'part'), oeNo: col('oe no', 'oe number', 'oe'), brand: col('brand', 'make'), grade: col('grade'), fits: col('fits', 'fitment', 'vehicle'), loc: col('shelf', 'location', 'bin'), xref: col('replaces', 'cross reference', 'xref') };
       if (ix.name < 0) return toast('Need a "name" column');
       let ok = 0, bad = 0;
-      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: r[ix.name], barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs', ...Object.fromEntries(['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref'].map((k) => [k, ix[k] >= 0 ? r[ix[k]] : ''])) }); ok++; } catch { bad++; } }
+      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: r[ix.name], barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs', ...Object.fromEntries(['codes', 'partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref'].map((k) => [k, ix[k] >= 0 ? r[ix[k]] : ''])) }); ok++; } catch { bad++; } }
       toast(ok + ' imported' + (bad ? ', ' + bad + ' skipped (duplicate barcode or no name)' : '')); draw();
     } }); f.click();
   }
   function exportCsv() {
-    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit', 'part no', 'oe no', 'brand', 'grade', 'fits', 'shelf', 'replaces']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs', p.partNo || '', p.oeNo || '', p.brand || '', p.grade || '', p.fits || '', p.loc || '', p.xref || '']));
+    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit', 'part no', 'oe no', 'brand', 'grade', 'fits', 'shelf', 'replaces', 'other barcodes']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs', p.partNo || '', p.oeNo || '', p.brand || '', p.grade || '', p.fits || '', p.loc || '', p.xref || '', (p.codes || []).join('|')]));
     download('products.csv', rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   }
 

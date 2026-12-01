@@ -167,9 +167,10 @@ export async function saveProduct(p) {
   p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
   p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
-  if (p.barcode) {
-    const dup = state.products.find((x) => x.barcode === p.barcode && x.id !== p.id);
-    if (dup) throw new Error('Barcode already used by ' + dup.name);
+  p.codes = [...new Set((Array.isArray(p.codes) ? p.codes : String(p.codes || '').split(/[\s,;|]+/)).map((c) => String(c).trim()).filter((c) => c && c !== p.barcode))];
+  for (const c of codesOf(p)) {
+    const dup = state.products.find((x) => x.id !== p.id && codesOf(x).includes(c));
+    if (dup) throw new Error('Barcode ' + c + ' already used by ' + dup.name);
   }
   const isNew = !p.id;
   await db.put('products', p);
@@ -188,16 +189,24 @@ export async function deleteProduct(id) {
 // Exact barcode -> product; digits-only query of 3+ -> every barcode ending in it; else name words.
 // Everything a customer might ask a spare parts shop by: name, part numbers, brand, the car it fits, shelf.
 const partHay = (p) => [p.name, p.category, p.partNo, p.oeNo, p.brand, p.fits, p.xref, p.loc].filter(Boolean).join(' ').toLowerCase();
+// A product can carry more codes than its main barcode: the same item from the same maker often arrives with different bar codes (new pack, new batch, other country).
+export const codesOf = (p) => [p.barcode, ...(p.codes || [])].filter(Boolean);
+export async function addBarcode(p, code) {
+  code = String(code || '').trim(); if (!code || codesOf(p).includes(code)) return p;
+  const dup = state.products.find((x) => x.id !== p.id && codesOf(x).includes(code)); if (dup) throw new Error('Barcode already used by ' + dup.name);
+  if (!p.barcode) p.barcode = code; else p.codes = [...(p.codes || []), code];
+  return saveProduct(p);
+}
 export function findProducts(q, limit = 30) {
   q = String(q || '').trim().toLowerCase();
   if (!q) return state.products.slice(0, limit);
-  const exact = state.products.find((p) => p.barcode && p.barcode.toLowerCase() === q);
+  const exact = state.products.find((p) => codesOf(p).some((c) => c.toLowerCase() === q));
   if (exact) return [exact];
   let out = [];
-  if (/^\d{3,}$/.test(q)) out = state.products.filter((p) => p.barcode && p.barcode.endsWith(q));
+  if (/^\d{3,}$/.test(q)) out = state.products.filter((p) => codesOf(p).some((c) => c.endsWith(q)));
   if (!out.length) {
     const words = q.split(/\s+/);
-    out = state.products.filter((p) => { const hay = partHay(p); return words.every((w) => hay.includes(w) || (p.barcode || '').includes(w)); });
+    out = state.products.filter((p) => { const hay = partHay(p); return words.every((w) => hay.includes(w) || codesOf(p).some((c) => c.includes(w))); });
     // part numbers are often typed without dashes or spaces
     if (!out.length) { const k = q.replace(/[\s\-./]/g, ''); if (k.length >= 3) out = state.products.filter((p) => partHay(p).replace(/[\s\-./]/g, '').includes(k)); }
   }

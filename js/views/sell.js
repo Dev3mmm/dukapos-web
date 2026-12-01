@@ -85,8 +85,8 @@ export function render() {
   // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
   const pickFound = (p, code) => {
     choose(p);
-    if (code && !p.barcode) { p.barcode = code; C.saveProduct(p).catch(() => { p.barcode = ''; }); return 'Added ' + p.name + '. Barcode saved, it scans next time.'; }
-    return 'Added ' + p.name + (code ? ' (it already has a different barcode saved)' : '');
+    if (code && !C.codesOf(p).includes(code)) { C.addBarcode(p, code).catch(() => {}); return 'Added ' + p.name + '. This bar code is saved on it too, so both scan to the same product.'; }
+    return 'Added ' + p.name;
   };
   const createFromScan = async ({ code, name, price, stock }) => {
     const p = await C.saveProduct({ name, barcode: code, price, cost: 0, stock, unit: 'pcs' });
