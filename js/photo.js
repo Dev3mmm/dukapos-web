@@ -1,3 +1,5 @@
+import { h } from './util.js';
+import { modal } from './ui.js';
 // Shrinks a camera photo to about 400 px and 60% JPEG (roughly 15-30 KB) so it is light for cheap phones, mobile data and the shop page.
 export function photoFromFile(file) {
   return new Promise((res, rej) => {
@@ -25,5 +27,29 @@ export function logoFromFile(file) {
     };
     im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('That file is not a picture')); };
     im.src = url;
+  });
+}
+
+// Opens the camera in a box, shows what it sees, and returns a small JPEG data URL when "Take photo" is pressed (null if cancelled or no camera).
+export function cameraPhoto() {
+  return new Promise((resolve) => {
+    let stream = null; let done = false;
+    const video = h('video', { playsinline: true, muted: true, autoplay: true, style: 'width:100%;max-height:60vh;background:#000;border-radius:.5rem' });
+    const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+    const finish = (v) => { if (done) return; done = true; stop(); resolve(v); };
+    const msg = h('small', {}, 'Starting the camera...');
+    const close = modal('Take a photo', h('div', { class: 'c' }, video, msg, h('div', { class: 'row end' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { finish(null); close(); } }, 'Cancel'),
+      h('button', { class: 'btn', type: 'button', onclick: () => {
+        if (!video.videoWidth) return;
+        const k = Math.min(1, 400 / Math.max(video.videoWidth, video.videoHeight)); const c = document.createElement('canvas');
+        c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k); c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        finish(c.toDataURL('image/jpeg', 0.6)); close();
+      } }, 'Take photo'))), { onClose: () => finish(null) });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg.textContent = 'No camera here. Use Choose file instead.'; return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then((s) => {
+      if (done) { s.getTracks().forEach((t) => t.stop()); return; }
+      stream = s; video.srcObject = s; video.play().catch(() => {}); msg.textContent = 'Point at the product, then tap Take photo.';
+    }).catch(() => { msg.textContent = 'Could not open the camera. Allow camera access, or use Choose file instead.'; });
   });
 }

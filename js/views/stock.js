@@ -7,7 +7,7 @@ import { openScanner } from '../scan.js';
 import { lookupBarcode, searchByName } from '../lookup.js';
 import { openSuppliers, openReorder, supplierForm } from './suppliers.js';
 import { REASONS, expiring } from '../report.js';
-import { photoFromFile } from '../photo.js';
+import { photoFromFile, cameraPhoto } from '../photo.js';
 
 const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
 let filter = 'all'; let page = 0; let q = '';
@@ -71,15 +71,18 @@ export function render() {
         } catch (e) { toast(e.message); }
       } }, t('Save')))));
   }
-  // A small photo (about 400 px) kept on this phone and sent only to the online shop page; products sync without it.
+  // A small photo (about 400 px) kept on this phone and sent to the online shop page when you publish. Products sync without it.
   function photoBox(p) {
-    const img = h('img', { class: 'pphoto', alt: '', hidden: true }); const pick = inp({ type: 'file', accept: 'image/*' });
-    if (p.id) db.get('photos', p.id).then((r) => { if (r && r.data) { img.src = r.data; img.hidden = false; } });
-    pick.addEventListener('change', async () => {
-      if (!pick.files[0]) return;
-      try { const data = await photoFromFile(pick.files[0]); img.src = data; img.hidden = false; p.__photo = data; toast('Photo ready. Press Save.'); } catch (e) { toast(e.message); }
-    });
-    return h('div', {}, img, h('div', { class: 'row' }, pick));
+    const img = h('img', { class: 'pphoto', alt: '', hidden: true }); const file = inp({ type: 'file', accept: 'image/*', hidden: true });
+    const show = (data) => { if (data) { img.src = data; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; } rm.hidden = !data; };
+    const use = (data) => { p.__photo = data; p.__photoDel = false; show(data); toast('Photo ready. Press Save.'); };
+    const rm = h('button', { class: 'btn sm ghost danger', type: 'button', hidden: true, onclick: () => { p.__photo = ''; p.__photoDel = true; show(''); } }, 'Remove photo');
+    if (p.id) db.get('photos', p.id).then((r) => { if (r && r.data && !p.__photoDel) show(r.data); });
+    file.addEventListener('change', async () => { if (!file.files[0]) return; try { use(await photoFromFile(file.files[0])); } catch (e) { toast(e.message); } file.value = ''; });
+    return h('div', {}, img, h('div', { class: 'row wrap' },
+      h('button', { class: 'btn sm', type: 'button', onclick: async () => { const d = await cameraPhoto(); if (d) use(d); } }, 'Take photo'),
+      h('button', { class: 'btn sm ghost', type: 'button', onclick: () => file.click() }, 'Choose file'), rm, file),
+      h('small', {}, 'Shown on your online shop. Kept on this phone, and sent to the shop page each time you publish.'));
   }
   function writeOff(p) {
     const e = C.expiryOf(p); const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many', value: e && e.expired ? ((p.batches || []).filter((b) => b.expiry < Date.now()).reduce((a, b) => a + b.qty, 0) || '') : '' });
@@ -154,7 +157,7 @@ export function render() {
         Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
-        const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; } close(); draw(); toast('Saved');
+        let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.del('photos', p.id); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); draw(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
@@ -162,7 +165,7 @@ export function render() {
       h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
-      h('details', {}, h('summary', {}, 'Online shop: photo and description'), photoBox(p), field('Description', f.desc)),
+      h('details', { open: true }, h('summary', {}, 'Photo and description for the online shop'), photoBox(p), field('Description', f.desc)),
       field('How you sell it', f.sellBy, 'Weight or length: the seller types how much (2.5 kg, 3 metres, or "KSh 500 worth"). Price above is then per unit.'),
       h('details', { open: pk.some((k) => k.name.value) }, h('summary', {}, 'Packs and bundles (optional)'), h('p', {}, 'Stock is counted in the unit above (for example one tablet). Add the ways you also sell it: "2 tabs" = 2 units for KSh 10, "strip" = 10 units for KSh 40, "box" = 100 units for KSh 350. The seller taps the pack, or types any loose amount.'), ...pk.map((k) => h('div', { class: 'grid3' }, k.name, k.qty, k.price))),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
