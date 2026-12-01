@@ -66,7 +66,7 @@ export function watchOrders(onNew) {
   setInterval(tick, 90000); setTimeout(tick, 8000);
 }
 export async function refreshPlan() {
-  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); await db.setSetting('domainInfo', { domain: j.domain || '', renews: j.domainRenews || 0 }); await setSite(); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
+  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); await db.setSetting('domainInfo', { domain: j.domain || '', renews: j.domainRenews || 0 }); Sync.setDomain({ domain: j.domain || '' }); await setSite(); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
 }
 
 const normWa = (v) => { const d = String(v || '').replace(/[^\d]/g, ''); return d.startsWith('0') ? '254' + d.slice(1) : d; };

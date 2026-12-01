@@ -5,7 +5,8 @@ import * as db from './db.js';
 import * as C from './core.js';
 
 export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq'];
-export const DEFAULT_URL = 'https://dukapos-sync.mtandaokonnect.workers.dev';
+// When the till is opened from the shop's own address (https://their-domain/app/) the cloud is that same address.
+export const DEFAULT_URL = location.pathname.startsWith('/app/') ? location.origin : 'https://dukapos-sync.mtandaokonnect.workers.dev';
 const state = { cfg: null, hub: null, hubError: '', hubLast: 0, running: false, last: 0, error: '', timer: null, listeners: [] };
 export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked: !!(state.hub && state.hub.url), anyLinked: !!((state.cfg && state.cfg.key) || (state.hub && state.hub.url)), hubError: state.hubError, hubLast: state.hubLast, hubUrl: state.hub && state.hub.url, last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
 export const onStatus = (fn) => state.listeners.push(fn);
@@ -13,11 +14,14 @@ const emit = () => state.listeners.forEach((f) => { try { f(status()); } catch {
 
 export async function load() {
   state.cfg = await db.getSetting('cloud', null);
-  state.hub = await db.getSetting('hub', null);
+  state.hub = await db.getSetting('hub', null); state.dom = await db.getSetting('domainInfo', null);
   if (state.cfg && state.cfg.last) state.last = state.cfg.last;
   return state.cfg;
 }
 async function save() { await db.setSetting('cloud', { ...state.cfg, last: state.last }); }
+// Where the owner opens the till from any device: the shop's own domain when it has one, otherwise the DukaPOS cloud address.
+export const appUrl = () => { const d = (state.dom && state.dom.domain) || ''; return (d ? 'https://' + d : url().replace(/\/$/, '')) + '/app/'; };
+export const setDomain = (d) => { state.dom = d; };
 export const url = () => (state.cfg && state.cfg.url) || DEFAULT_URL;
 
 // A page served over https cannot call a plain http address on the shop network, so the Android app makes those calls natively.
