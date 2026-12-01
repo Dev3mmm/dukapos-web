@@ -12,6 +12,7 @@ import { cropPhoto } from '../crop.js';
 import { openVariants } from './variants.js';
 import { openLabels } from './labels.js';
 import { openInsights } from './insights.js';
+import { openQuickFill } from './quickfill.js';
 
 const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
 let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false; const openFam = new Set();
@@ -304,6 +305,7 @@ export function render() {
     const items = [];
     const go = (fn) => () => { close(); fn(); };
     if (C.can('edit')) items.push(['Add a product with types or sizes (brands, models)', () => openVariants(null, draw)]);
+    if (C.can('edit')) items.unshift(['Quick fill: type prices and counts for the ' + rowsNow().length + ' products now showing', () => openQuickFill(rowsNow(), () => { loadPhotos(); })]);
     items.push(['Scan to receive stock', scanReceive], ['Reorder low stock' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : ''), () => openReorder()], ['Suppliers', () => openSuppliers(() => draw())]);
     if (C.can('edit')) items.push(['Stock take (count the shelves)', stockTake], ['Set one category for the ' + rowsNow().length + ' products now showing', () => bulkCategory(rowsNow())], ['Import from CSV', importCsv]);
     if (C.can('edit')) items.push(['Print barcode labels for the products now showing', () => openLabels(rowsNow())]);

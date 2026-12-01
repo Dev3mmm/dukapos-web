@@ -229,3 +229,10 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .sacts{display:flex;gap:.25em}.sacts .btn{min-width:2.2em;padding:.35em .5em;font-weight:700}
 .srow.fam{background:var(--g2);border-color:var(--g2)}.srow.sub{margin-left:.7em}
 .menu{display:grid;gap:.5em}.menu .btn{text-align:left;justify-content:flex-start;white-space:normal}
+
+/* Quick fill */
+.qflist{max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:.5em}
+.qfrow{display:flex;gap:.35em;align-items:center;padding:.3em .45em;border-bottom:1px solid var(--line)}.qfrow:last-child{border-bottom:0}
+.qfhead{position:sticky;top:0;background:var(--g2);font-size:.78em;font-weight:700;color:var(--gd);justify-content:flex-end}.qfhead span:first-child{flex:1;text-align:left}.qfhead span{width:4.6em;text-align:center}.qfhead span:first-child{width:auto}
+.qfname{flex:1;min-width:0;font-size:.88em;line-height:1.2}.qfname small{display:block;color:var(--mut);font-size:.8em}
+input.qf{width:4.6em;min-height:34px;padding:.2em .3em;text-align:right;flex:none}
