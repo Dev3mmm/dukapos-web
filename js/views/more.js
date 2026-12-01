@@ -159,7 +159,7 @@ function cloudCard() {
       h('button', { class: 'btn', onclick: async () => { await Sync.syncNow(true); redraw(); } }, 'Sync now'),
       h('button', { class: 'btn ghost', onclick: () => { const k = Sync.shopKey(); const c = modal('Shop key', h('div', {}, h('p', {}, 'Type this on the owner\'s phone or another till (Settings, Cloud sync, Link this device). Keep it private.'), h('textarea', { rows: 2, readonly: true }, k), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => c() }, 'Close')))); } }, 'Show shop key'),
       h('button', { class: 'btn ghost danger', onclick: async () => { if (await confirmBox('Stop syncing on this device? Your shop data stays here.', 'Disconnect')) { await Sync.unlink(); location.reload(); } } }, 'Disconnect')),
-    h('div', { class: 'hubbox' }, h('b', {}, 'Open the shop from anywhere'), h('div', {}, 'On the owner's phone or any computer, open: ', h('a', { href: Sync.appUrl(), target: '_blank', rel: 'noopener' }, Sync.appUrl())), h('small', {}, 'Choose Link this device and type the shop key. With an own web address this opens on that address.')),
+    h('div', { class: 'hubbox' }, h('b', {}, 'Open the shop from anywhere'), h('div', {}, 'On the owner\'s phone or any computer, open: ', h('a', { href: Sync.appUrl(), target: '_blank', rel: 'noopener' }, Sync.appUrl())), h('small', {}, 'Choose Link this device and type the shop key. With an own web address this opens on that address.')),
     field('Extend plan', renewIn), h('button', { class: 'btn sm', onclick: async () => { try { await Sync.renew(renewIn.value); toast('Plan extended'); redraw(); } catch (e) { toast(e.message, 4000); } } }, 'Add code'));
   return card;
 }
