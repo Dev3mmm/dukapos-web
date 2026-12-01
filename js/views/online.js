@@ -105,6 +105,14 @@ export async function onlinePanel() {
     modal('Products on the online shop', h('div', {}, h('small', {}, 'Tick what customers can see. Tick Featured for the products you want at the top of your shop, like the deals shown first on Jumia.'), list));
   }
 
+  let ws = null; try { ws = await call('/site/status'); } catch { /* old server */ }
+  if (ws && ws.linked) {
+    const ago = ws.lastRun ? Math.max(0, Math.round((Date.now() - ws.lastRun) / 60000)) + ' min ago' : 'not yet';
+    add(box, h('div', { class: 'card' }, h('h4', {}, 'Your website is linked'), h('p', {}, 'Everything you add or change in this POS (products, prices, stock, photos) appears on ' + ws.base.replace('https://', '') + ' by itself, and website orders arrive in the Orders list below. Every sale is also sent to the website admin dashboard.'),
+      h('div', { class: 'statline' }, h('span', {}, ws.live + ' parts live on the website'), h('span', {}, 'last sync ' + ago), ws.stats && ws.stats.pending ? h('span', {}, ws.stats.pending + ' waiting') : null),
+      ws.lastError ? h('p', { class: 'bad' }, 'Last problem: ' + ws.lastError) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await call('/site/sync'); toast('Website updated: ' + (r.pushed || 0) + ' parts sent, ' + (r.orders || 0) + ' new orders'); } catch (er) { toast(er.message, 4500); } redraw(); } }, 'Sync the website now'))));
+  }
   const st = (await db.getSetting('shopStats', {})) || {}; const tot = buzzTotals(st);
   add(box, h('div', { class: 'card' }, h('h4', {}, 'How your shop is doing (last 7 days)'),
     st.at ? h('div', {}, h('div', { class: 'statline' }, h('span', {}, st.visits + ' visit' + (st.visits === 1 ? '' : 's')), h('span', {}, tot.view + ' product views'), h('span', {}, tot.cart + ' added to cart'), h('span', {}, tot.wa + ' WhatsApp taps')),

@@ -428,7 +428,7 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail' }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '' }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
@@ -442,7 +442,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const sale = {
     no, rid: newRid(), ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
     items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}), ...(i.serial ? { serial: String(i.serial).trim() } : {}), ...(i.warranty > 0 ? { warrantyUntil: Date.now() + Math.round(i.warranty * 30.4375 * 864e5) } : {}) })),
-    ...(level === 'trade' ? { level } : {}),
+    ...(level === 'trade' ? { level } : {}), ...(orderRef ? { orderRef } : {}),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
     ...(Object.keys(payTo).length ? { payTo } : {}),
     ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),

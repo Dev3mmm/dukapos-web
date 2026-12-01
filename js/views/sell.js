@@ -13,13 +13,14 @@ let discount = 0;
 let pendingCustomer = null;
 let level = 'retail'; // price list for this sale: retail or trade (garages and mechanics)
 let fromQuote = null;
+let orderRef = ''; // set while an online or website order is in the cart
 export function loadQuote(q) {
   cart = q.items.map((i) => ({ ...i })); discount = q.discount || 0; level = q.level === 'trade' ? 'trade' : 'retail'; pendingCustomer = q.phone ? { phone: q.phone, name: q.name || '' } : null; fromQuote = q.id;
 }
 // An online order becomes a cart; the customer's phone and name are filled in at payment.
 export function loadOrder(o) {
   cart = o.items.map((i) => { const p = C.S.byId.get(i.id); return { pid: p ? p.id : null, name: i.name, price: i.price, cost: p ? p.cost : 0, qty: i.qty, unit: i.unit, vat: (p && p.vat) || 'B' }; });
-  discount = 0; pendingCustomer = { phone: o.phone, name: o.name };
+  discount = 0; pendingCustomer = { phone: o.phone, name: o.name }; orderRef = o.id;
 }
 
 export function render() {
@@ -170,7 +171,7 @@ export function render() {
         cart.length ? h('button', { class: 'link', onclick: () => saveQuoteDialog(cart, discount, level) }, 'Quote / invoice') : null,
         h('button', { class: 'link', onclick: () => warrantyCheck() }, 'Warranty check'),
         h('button', { class: 'link', onclick: () => customItem() }, t('+ custom item')),
-        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; drawCart(); } }, t('Clear')) : null));
+        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; drawCart(); } }, t('Clear')) : null));
     bar.replaceChildren(h('div', {}, h('small', {}, cart.reduce((a, l) => a + l.qty, 0) + ' items'), h('b', { class: 'big' }, money(tot.total))),
       h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, t('Charge')));
   }
@@ -286,12 +287,12 @@ export function render() {
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ level, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
+        const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
-        cart = []; discount = 0; level = 'retail'; fromQuote = null; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
+        cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
         if (fromQuote) { C.markQuote(fromQuote, sale.no); fromQuote = null; }
         C.queueReceipt(sale, bal).then(() => import('./online.js')).then((m) => m.flushReceipts()).catch(() => {});
