@@ -110,6 +110,14 @@ export function render() {
     };
     const pk0 = C.packsOf(p); const pk = [0, 1, 2].map((n) => ({ name: inp({ value: pk0[n] ? pk0[n].name : '', placeholder: ['e.g. 2 tabs', 'e.g. strip', 'e.g. box'][n] }), qty: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].qty : '', placeholder: 'units' }), price: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].price : '', placeholder: 'price' }) }));
     const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
+    // Scan any number of other bar codes of the same item: each one is added to the box, the camera stays open.
+    const scMore = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => openScanner({ continuous: true, onCode: (c) => {
+      const have = [f.barcode.value.trim(), ...f.codes.value.split(/[\s,;|]+/).map((x) => x.trim())].filter(Boolean);
+      if (have.includes(c)) return c + ' is already on this product';
+      const other = C.S.products.find((x) => x.id !== p.id && C.codesOf(x).includes(c)); if (other) return c + ' already belongs to ' + other.name;
+      if (!f.barcode.value.trim()) { f.barcode.value = c; return 'Main barcode set: ' + c + '. Scan the next one, or close.'; }
+      f.codes.value = f.codes.value.trim() ? f.codes.value.trim().replace(/[,;|\s]+$/, '') + ', ' + c : c; return 'Added ' + c + ' (' + (have.length + 1) + ' codes now). Scan the next one, or close.';
+    } }) }, 'Scan other codes');
     const sugg = h('div', { class: 'bcnote', hidden: true });
     let sTimer;
     f.name.addEventListener('input', () => {
@@ -150,7 +158,7 @@ export function render() {
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), field('Other barcodes (same item, different pack or batch)', f.codes, 'Scan any of these at the till and it sells this same product. When a scan finds nothing, choose "It is an existing product" and its code is added here by itself.'), note,
+      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
       h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
