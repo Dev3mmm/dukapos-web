@@ -174,7 +174,9 @@ export async function saveProduct(p) {
     if (dup) throw new Error('Barcode ' + c + ' already used by ' + dup.name);
   }
   const isNew = !p.id;
-  await db.put('products', p);
+  // Form helpers such as __photo (a whole picture) must never be stored on the product: it made the record too big to sync, so the product never reached the other phones.
+  const tmp = {}; for (const k of Object.keys(p)) if (k.startsWith('__')) { tmp[k] = p[k]; delete p[k]; }
+  await db.put('products', p); Object.assign(p, tmp);
   if (isNew && p.barcode && state.shop.shareNames !== false && validGtin(p.barcode) && /^\d{8,14}$/.test(p.barcode)) {
     const q = await db.getSetting('catalogQueue', []);
     if (!q.some((x) => x.code === p.barcode && x.name === p.name)) { q.push({ code: p.barcode, name: p.name, category: p.category || '' }); await db.setSetting('catalogQueue', q.slice(-200)); }

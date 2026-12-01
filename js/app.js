@@ -99,6 +99,8 @@ async function background() {
   pollBridge();
   watchUpdates(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
+  // Earlier versions saved a product's picture inside the product record (too big to sync): move it to the photo store and clean the record.
+  if (!(await db.getSetting('productsCleaned', false))) { try { for (const p of await db.all('products')) { if ('__photo' in p || '__photoDel' in p) { if (p.__photo && !(await db.get('photos', p.id))) await db.put('photos', { id: p.id, data: p.__photo }); delete p.__photo; delete p.__photoDel; await db.put('products', p); } } await db.setSetting('productsCleaned', true); } catch { /* next start */ } }
   if (!(await db.getSetting('photosMarked', false))) { try { for (const r of await db.all('photos')) if (r.data && !r.updatedAt) await db.put('photos', r); await db.setSetting('photosMarked', true); } catch { /* next start */ } }
   if (Sync.status().anyLinked) {
     Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
