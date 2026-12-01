@@ -214,3 +214,4 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .inner{margin:.4rem 0 .8rem;padding:.5rem .6rem;border:1px dashed #cfd8d2;border-radius:.6rem}
 .cathead{margin:.8em 0 .2em;padding:.35em .6em;background:var(--g2);color:var(--gd);font-weight:700;border-radius:.4em;position:sticky;top:0}
 .chips{display:flex;flex-wrap:wrap;gap:.35em;margin-bottom:.5em}
+.prow.fam{background:var(--g2);border-radius:.5em;margin-top:.3em}.prow.sub{margin-left:.9em;border-left:3px solid var(--g2);padding-left:.5em}

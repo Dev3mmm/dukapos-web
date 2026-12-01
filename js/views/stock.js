@@ -9,9 +9,10 @@ import { openSuppliers, openReorder, supplierForm } from './suppliers.js';
 import { REASONS, expiring } from '../report.js';
 import { photoFromFile, cameraPhoto } from '../photo.js';
 import { cropPhoto } from '../crop.js';
+import { openVariants } from './variants.js';
 
 const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
-let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false;
+let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false; const openFam = new Set();
 
 export function render() {
   if (window.__stockFilter) { filter = window.__stockFilter; window.__stockFilter = ''; page = 0; }
@@ -60,16 +61,26 @@ export function render() {
     const retail = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.price, 0);
     stat.replaceChildren(h('span', {}, rows.length + ' of ' + C.S.products.length + ' products'), h('span', {}, C.can('cost') ? 'Stock at cost ' + money(val) : ''), h('span', {}, C.can('cost') ? 'at selling ' + money(retail) : ''),
       rows.length && C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => bulkCategory(rows) }, 'Set category for these ' + rows.length) : null);
-    const slice = rows.slice(page * 40, page * 40 + 40); const out = []; let lastCat = null;
-    for (const p of slice) {
+    // Sizes of one product are shown as one line that opens to its sizes; searching or filtering opens them all.
+    const units = []; const seen = new Set();
+    for (const p of rows) { if (p.family) { if (seen.has(p.family)) continue; seen.add(p.family); units.push({ fam: p.family, members: rows.filter((x) => x.family === p.family), p }); } else units.push({ p }); }
+    const expandAll = !!q || filter !== 'all' || !!cat;
+    const slice = units.slice(page * 40, page * 40 + 40); const out = []; let lastCat = null;
+    for (const u of slice) {
+      const p = u.p;
       if ((group || cat) && (p.category || '').trim().toLowerCase() !== lastCat) { lastCat = (p.category || '').trim().toLowerCase(); out.push(h('div', { class: 'cathead' }, (lastCat ? (sorted.find((k) => k.toLowerCase() === lastCat) || p.category) : 'No category') + ' (' + rows.filter((x) => (x.category || '').trim().toLowerCase() === lastCat).length + ')')); }
-      out.push(row(p));
+      if (!u.fam) { out.push(row(p)); continue; }
+      const open = expandAll || openFam.has(u.fam); const all = C.membersOf(u.fam); const prices = all.map((x) => x.price).filter((v) => v > 0);
+      out.push(h('div', { class: 'prow fam' }, h('div', { class: 'pmain' }, h('b', {}, u.fam), h('small', {}, all.length + ' sizes' + (prices.length ? ' · ' + (Math.min(...prices) === Math.max(...prices) ? money(prices[0]) : money(Math.min(...prices)) + ' to ' + money(Math.max(...prices))) : ''))),
+        h('div', { class: 'pnum' }, h('small', {}, all.reduce((a, x) => a + Math.max(0, x.stock), 0) + ' in stock')),
+        h('div', { class: 'pact' }, expandAll ? null : h('button', { class: 'btn sm ghost', onclick: () => { if (openFam.has(u.fam)) openFam.delete(u.fam); else openFam.add(u.fam); draw(); } }, open ? 'Hide sizes' : 'Show sizes'), C.can('edit') ? h('button', { class: 'btn sm', onclick: () => openVariants({ family: u.fam }, draw) }, 'Edit sizes') : null)));
+      if (open) for (const m of u.members) out.push(row(m, true));
     }
     list.replaceChildren(...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
-      rows.length > 40 ? h('div', { class: 'pager' },
+      units.length > 40 ? h('div', { class: 'pager' },
         h('button', { class: 'btn ghost', disabled: page === 0, onclick: () => { page--; draw(); } }, 'Back'),
-        h('span', {}, (page * 40 + 1) + '-' + Math.min(rows.length, page * 40 + 40) + ' of ' + rows.length),
-        h('button', { class: 'btn ghost', disabled: (page + 1) * 40 >= rows.length, onclick: () => { page++; draw(); } }, 'Next')) : null);
+        h('span', {}, (page * 40 + 1) + '-' + Math.min(units.length, page * 40 + 40) + ' of ' + units.length),
+        h('button', { class: 'btn ghost', disabled: (page + 1) * 40 >= units.length, onclick: () => { page++; draw(); } }, 'Next')) : null);
   }
   // Put all the products now showing under one category (for example every arm bush under "Arm bushing").
   function bulkCategory(rows) {
@@ -79,7 +90,7 @@ export function render() {
   }
   const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
   const gapTags = (p) => (FIX.has(filter) ? [!(p.price > 0) && 'no price', !(p.cost > 0) && C.can('cost') && 'no cost', !withPhoto.has(p.id) && 'no photo', !p.category && 'no category'].filter(Boolean).join(', ') : '');
-  const row = (p) => h('div', { class: 'prow' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
+  const row = (p, sub = false) => h('div', { class: 'prow' + (sub ? ' sub' : '') + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
     h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')), p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, gapTags(p) ? h('small', { class: 'bad' }, 'Missing: ' + gapTags(p)) : null, expTag(p)),
     h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
     h('div', { class: 'pact' },
@@ -215,7 +226,8 @@ export function render() {
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
         p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
-        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', codes: [], name: p.name + ' (variant)', stock: '' }); } }, 'Copy as variant') : null,
+        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); openVariants(p.family ? { family: p.family } : p, draw); } }, 'Other sizes...') : null,
+        p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', codes: [], name: p.name + ' (variant)', stock: '' }); } }, 'Copy as separate product') : null,
         h('button', { class: 'btn', onclick: save }, t('Save')))));
   }
 
@@ -250,20 +262,20 @@ export function render() {
       const txt = await f.files[0].text(); const rows = csvParse(txt); if (rows.length < 2) return toast('File is empty');
       const head = rows[0].map((x) => x.trim().toLowerCase());
       const col = (...names) => head.findIndex((x) => names.includes(x));
-      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit'), codes: col('other barcodes', 'barcodes'), partNo: col('part no', 'part number', 'partno', 'part'), oeNo: col('oe no', 'oe number', 'oe'), brand: col('brand', 'make'), grade: col('grade'), fits: col('fits', 'fitment', 'vehicle'), loc: col('shelf', 'location', 'bin'), xref: col('replaces', 'cross reference', 'xref') };
-      if (ix.name < 0) return toast('Need a "name" column');
+      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit'), codes: col('other barcodes', 'barcodes'), family: col('family', 'product family', 'group'), variant: col('size', 'variant', 'type'), partNo: col('part no', 'part number', 'partno', 'part'), oeNo: col('oe no', 'oe number', 'oe'), brand: col('brand', 'make'), grade: col('grade'), fits: col('fits', 'fitment', 'vehicle'), loc: col('shelf', 'location', 'bin'), xref: col('replaces', 'cross reference', 'xref') };
+      if (ix.name < 0 && ix.family < 0) return toast('Need a "name" column');
       let ok = 0, bad = 0;
-      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: r[ix.name], barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs', ...Object.fromEntries(['codes', 'partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref'].map((k) => [k, ix[k] >= 0 ? r[ix[k]] : ''])) }); ok++; } catch { bad++; } }
+      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: (ix.name >= 0 && r[ix.name]) || ((ix.family >= 0 ? r[ix.family] : '') + ' ' + (ix.variant >= 0 ? r[ix.variant] : '')).trim(), family: ix.family >= 0 ? r[ix.family] : '', variant: ix.variant >= 0 ? r[ix.variant] : '', barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs', ...Object.fromEntries(['codes', 'partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref'].map((k) => [k, ix[k] >= 0 ? r[ix[k]] : ''])) }); ok++; } catch { bad++; } }
       toast(ok + ' imported' + (bad ? ', ' + bad + ' skipped (duplicate barcode or no name)' : '')); draw();
     } }); f.click();
   }
   function exportCsv() {
-    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit', 'part no', 'oe no', 'brand', 'grade', 'fits', 'shelf', 'replaces', 'other barcodes']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs', p.partNo || '', p.oeNo || '', p.brand || '', p.grade || '', p.fits || '', p.loc || '', p.xref || '', (p.codes || []).join('|')]));
+    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit', 'part no', 'oe no', 'brand', 'grade', 'fits', 'shelf', 'replaces', 'other barcodes', 'family', 'size']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs', p.partNo || '', p.oeNo || '', p.brand || '', p.grade || '', p.fits || '', p.loc || '', p.xref || '', (p.codes || []).join('|'), p.family || '', p.variant || '']));
     download('products.csv', rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   }
 
   root.append(
-    h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null),
+    h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null, C.can('edit') ? h('button', { class: 'btn ghost', onclick: () => openVariants(null, draw) }, '+ With sizes') : null),
     chips,
     h('div', { class: 'toolbar' }, catSel, h('label', { class: 'chk' }, groupCb, h('span', {}, 'Group by category'))),
     h('div', { class: 'toolbar wrap' },

@@ -163,7 +163,7 @@ export async function saveProduct(p) {
   p.barcode = String(p.barcode || '').trim();
   p.vat = p.vat || 'B';
   p.supplierId = p.supplierId || '';
-  for (const k of ['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref']) p[k] = String(p[k] || '').trim();
+  for (const k of ['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref', 'family', 'variant']) p[k] = String(p[k] || '').trim();
   p.category = String(p.category || '').trim(); if (p.category) { const same = state.products.find((x) => x.id !== p.id && (x.category || '').trim().toLowerCase() === p.category.toLowerCase()); if (same) p.category = same.category.trim(); }
   p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
@@ -191,6 +191,8 @@ export async function deleteProduct(id) {
 // Everything a customer might ask a spare parts shop by: name, part numbers, brand, the car it fits, shelf.
 const partHay = (p) => [p.name, p.category, p.partNo, p.oeNo, p.brand, p.fits, p.xref, p.loc].filter(Boolean).join(' ').toLowerCase();
 // A product can carry more codes than its main barcode: the same item from the same maker often arrives with different bar codes (new pack, new batch, other country).
+// Sizes of one product (carb cleaner 200ml / 250ml / 450ml) share a family name; each size is its own product record.
+export const membersOf = (fam) => state.products.filter((p) => p.family === fam).sort((a, b) => String(a.variant).localeCompare(String(b.variant), undefined, { numeric: true }));
 export const codesOf = (p) => [p.barcode, ...(p.codes || [])].filter(Boolean);
 export async function addBarcode(p, code) {
   code = String(code || '').trim(); if (!code || codesOf(p).includes(code)) return p;
