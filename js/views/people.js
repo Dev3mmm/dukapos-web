@@ -3,10 +3,12 @@ import { t } from '../i18n.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox } from '../ui.js';
+import { supplierForm } from './suppliers.js';
 
 export function render(start) {
   return subtabs([
     ['credit', t('Credit book'), creditPanel],
+    ['owe', t('You owe'), owePanel],
     ['customers', t('Customers'), customersPanel],
     ['waitlist', t('Waitlist'), waitPanel],
     ['offers', t('Offers'), offersPanel],
@@ -38,6 +40,50 @@ async function creditPanel() {
         } }, d.remindersOff ? 'Resume texts' : 'Stop texts'))); }) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
   return box;
 }
+// ---------- people the shop owes (suppliers and others): the mirror of the credit book ----------
+async function owePanel() {
+  const rows = C.S.suppliers.map((s) => ({ s, b: C.owedTo(s) })).filter((x) => x.b > 0.5).sort((a, b) => b.b - a.b);
+  const due = C.billsDue(3);
+  const box = h('div', {},
+    due.length ? h('div', { class: 'hint' }, h('b', {}, due.length + ' bill' + (due.length === 1 ? ' is' : 's are') + ' due or late: '), due.slice(0, 4).map((x) => x.s.name + ' ' + money(x.left) + (x.e.due < Date.now() ? ' (late)' : ' (due ' + dateStr(x.e.due) + ')')).join(', ')) : null,
+    h('div', { class: 'statline' }, h('span', {}, rows.length + ' to pay'), h('b', {}, 'Total you owe ' + money(rows.reduce((a, x) => a + x.b, 0)))),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => billModal(null, box) }, '+ Record what you owe')),
+    rows.length ? rows.map(({ s, b }) => { const nx = C.ledgerOf(s).filter((e) => e.kind === 'bill' && e.due).map((e) => e.due).sort((a, c) => a - c)[0];
+      return h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, s.name), h('small', {}, [showPhone(s.phone), nx ? 'next due ' + dateStr(nx) : ''].filter(Boolean).join(' · '))),
+        h('div', { class: 'pnum' }, h('b', { class: nx && nx < Date.now() ? 'bad' : '' }, money(b))),
+        h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => payOweModal(s, box) }, 'I paid'), h('button', { class: 'btn sm ghost', onclick: () => billModal(s, box) }, '+ Bill'), h('button', { class: 'btn sm ghost', onclick: () => oweStory(s, box) }, 'Details'))); })
+      : h('div', { class: 'empty' }, 'You owe nobody. Record a supplier bill or a loan and it shows here until you pay it.'));
+  return box;
+}
+const refreshOwe = (box) => box.parentNode.parentNode.refresh();
+function billModal(s0, box) {
+  const who = sel([['', 'Choose who you owe...'], ...C.S.suppliers.map((x) => [x.id, x.name])], s0 ? s0.id : '');
+  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much' }); const note = inp({ placeholder: 'What it is for, e.g. brake pads, invoice 123' }); const due = inp({ type: 'date' });
+  const close = modal('Record what you owe', h('div', {}, field('Who', who), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { who.append(h('option', { value: sv.id }, sv.name)); who.value = sv.id; }) }, '+ New person or supplier')),
+    field('Amount (KSh)', amt), field('For', note), field('Pay by (optional)', due),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { if (!who.value) throw new Error('Choose who you owe'); await C.addLedgerEntry(who.value, { kind: 'bill', amount: amt.value, note: note.value, due: due.value ? new Date(due.value + 'T09:00:00').getTime() : null }); close(); toast('Saved'); refreshOwe(box); } catch (e) { toast(e.message); } } }, 'Save'))));
+}
+function payOweModal(s, box) {
+  const b = C.owedTo(s); const amt = inp({ type: 'number', inputmode: 'decimal', value: b }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['bank', 'Bank transfer'], ['cheque', 'Cheque']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number (optional)' });
+  const close = modal('You paid ' + s.name, h('div', {}, h('p', {}, 'You owe ' + money(b)), field('Amount paid', amt), field('Paid by', mode), field('Code', ref),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addLedgerEntry(s.id, { kind: 'paid', amount: amt.value, note: mode.value, ref: ref.value.toUpperCase() }); close(); const left = C.owedTo(C.supplierById(s.id)); toast(left > 0.5 ? 'You still owe ' + money(left) : 'Fully paid'); refreshOwe(box); } catch (e) { toast(e.message); } } }, 'Save'))));
+}
+function oweStory(s, box) {
+  const body = h('div', {}); let close;
+  const draw = () => {
+    const cur = C.supplierById(s.id) || s; const ev = C.ledgerOf(cur).slice().sort((a, b) => b.ts - a.ts);
+    body.replaceChildren(h('p', {}, 'You owe ' + money(C.owedTo(cur))), ...(ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'bill' ? 'Bill' + (e.note ? ' · ' + e.note : '') : 'You paid' + (e.note ? ' (' + e.note + ')' : '')), h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.due ? ' · pay by ' + dateStr(e.due) : '') + (e.ref ? ' · ' + e.ref : '') + (e.by ? ' · ' + e.by : ''))),
+      h('div', { class: 'pnum' }, h('b', { class: e.kind === 'bill' ? 'bad' : 'ok' }, (e.kind === 'bill' ? '+' : '-') + money(e.amount))),
+      h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => editEntry(cur, e) }, 'Edit'), h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Delete this entry?', 'Delete')) { await C.deleteLedgerEntry(s.id, e.id); draw(); } } }, 'Delete')))) : [h('div', { class: 'empty' }, 'Nothing recorded')]));
+  };
+  function editEntry(cur, e) {
+    const amt = inp({ type: 'number', inputmode: 'decimal', value: e.amount }); const note = inp({ value: e.note || '' }); const due = inp({ type: 'date', value: e.due ? isoDate(e.due) : '' });
+    const c2 = modal('Edit entry', h('div', {}, field('Amount', amt), field('Note', note), e.kind === 'bill' ? field('Pay by', due) : null,
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.editLedgerEntry(s.id, e.id, { amount: amt.value, note: note.value, ...(e.kind === 'bill' ? { due: due.value ? new Date(due.value + 'T09:00:00').getTime() : null } : {}) }); c2(); draw(); } catch (er) { toast(er.message); } } }, 'Save'))));
+  }
+  close = modal(s.name, body, { onClose: () => refreshOwe(box) }); draw();
+}
+
 async function story(d) {
   const ev = await C.creditStory(d.id);
   modal((d.name || showPhone(d.phone)) + ' owes ' + money(d.balance), h('div', {}, ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'credit' ? 'Took on credit' + (e.no ? ' · ' + e.no : '') : 'Paid (' + e.by + ')'),

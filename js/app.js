@@ -50,12 +50,16 @@ function shell() {
   if (deferredInstall) inst.hidden = false;
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; inst.hidden = false; });
   app.replaceChildren(
-    h('header', { class: 'top' }, h('b', { class: 'brand' }, C.S.shop.name), h('span', { class: 'role' }, C.S.user ? C.S.user.name : C.S.role), net, inst,
+    h('header', { class: 'top' }, h('b', { class: 'brand', id: 'brand' }, ...brandBits()), h('span', { class: 'role' }, C.S.user ? C.S.user.name : C.S.role), net, inst,
       h('button', { id: 'bell', class: 'bell', hidden: true, title: 'Needs your attention', onclick: () => showAlerts() }, '0'),
       h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
     h('main', { id: 'main' }), nav,
     h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm · ', h('a', { href: 'https://mtandaokonnect.agency', onclick: (e) => { e.preventDefault(); openLink('https://mtandaokonnect.agency'); } }, 'Mtandao Konnect'), ' · ', h('a', { href: 'https://wa.me/254748440645', onclick: (e) => { e.preventDefault(); openLink('https://wa.me/254748440645?text=' + encodeURIComponent('Hello Mtandao Konnect, I use DukaPOS and need help.')); } }, 'DM or WhatsApp us')));
 }
+
+function brandBits() { return [C.S.shop.logo ? h('img', { src: C.S.shop.logo, alt: '' }) : null, C.S.shop.name]; }
+// Changing the shop name or logo in Settings updates the top bar at once, no reload.
+addEventListener('shopchanged', () => { const b = document.getElementById('brand'); if (b) b.replaceChildren(...brandBits().filter(Boolean)); const l = document.querySelector('.login h1'); if (l) l.textContent = C.S.shop.name; });
 
 function loginScreen() {
   const pin = inp({ type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Enter PIN', class: 'pin' });
@@ -98,7 +102,7 @@ async function background() {
     addEventListener('dukadirty', () => Sync.nudge());
   }
   if (Sync.status().linked) import('./views/online.js').then((m) => m.watchOrders((n) => toast(n + ' new online order' + (n > 1 ? 's' : '') + ' (More > Online shop)', 5000)));
-  const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); } catch (e) { console.warn(e); } };
+  const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); import('./views/online.js').then((m) => m.flushReceipts()).catch(() => {}); } catch (e) { console.warn(e); } };
   tick(); setInterval(tick, 30 * 60 * 1000);
 }
 
@@ -111,5 +115,8 @@ window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, t
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; const b = $('#install'); if (b) b.hidden = false; });
   if ('serviceWorker' in navigator && !window.AndroidBridge) navigator.serviceWorker.register('sw.js').catch(() => {});
   await C.boot();
+  // A seller who opens the invite link on the hub's address joins the hub by itself, then signs in with their PIN.
+  const jm = /^#join=([A-Za-z0-9]+)/.exec(location.hash);
+  if (jm) { try { await Sync.load(); const o = await Sync.hubOrigin(); if (o) { await Sync.joinHub(o, jm[1].toUpperCase()); history.replaceState(null, '', location.pathname); location.reload(); return; } } catch (e) { console.warn(e); } }
   if (!C.S.shop.ownerPin && !C.S.shop.cashierPin && !C.S.staff.length) { C.login(''); start(); } else loginScreen();
 })();

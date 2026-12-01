@@ -1,6 +1,6 @@
 // Suppliers (a shop can have 5 or 100): who supplies what, and one-tap order texts when stock runs low.
 import * as C from '../core.js';
-import { h, toast, showPhone, num } from '../util.js';
+import { h, toast, showPhone, num, money } from '../util.js';
 import { modal, field, inp, confirmBox } from '../ui.js';
 
 export function supplierForm(s0, done) {
@@ -22,7 +22,7 @@ export function openSuppliers(onChange) {
     const rows = C.S.suppliers.filter((s) => !w || s.name.toLowerCase().includes(w) || (s.phone || '').includes(w.replace(/^0/, '254')) || (s.note || '').toLowerCase().includes(w));
     list.replaceChildren(...(rows.length ? rows.slice(0, 60).map((s) => {
       const n = C.S.products.filter((p) => p.supplierId === s.id).length;
-      return h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, s.name), h('small', {}, [showPhone(s.phone), n + ' product' + (n === 1 ? '' : 's'), s.note].filter(Boolean).join(' · '))),
+      return h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, s.name), h('small', {}, [showPhone(s.phone), n + ' product' + (n === 1 ? '' : 's'), C.owedTo(s) > 0.5 ? 'You owe ' + money(C.owedTo(s)) : '', s.note].filter(Boolean).join(' · '))),
         h('div', {}), h('div', { class: 'pact' },
           h('button', { class: 'btn sm ghost', onclick: () => supplierForm(s, () => { draw(); onChange && onChange(); }) }, 'Edit'),
           h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Delete ' + s.name + '? Their products stay, with no supplier.', 'Delete')) { await C.deleteSupplier(s.id); draw(); onChange && onChange(); } } }, 'Delete')));

@@ -2,7 +2,7 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import * as Sync from '../sync.js';
-import { h, add, money, toast, dateStr, timeStr, startOfDay } from '../util.js';
+import { h, add, money, toast, dateStr, timeStr, startOfDay, showPhone, openLink, normPhone } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 
 export function mailBadge() { import('../alerts.js').then((m) => m.refresh()).catch(() => {}); }
@@ -28,17 +28,17 @@ export async function teamPanel() {
   for (const m of rows) {
     const ss = (await db.range('sales', 'ts', today, now - 1)).filter((s) => !s.voided && (s.cashierId === m.id || (m.owner && s.cashier === 'Owner')));
     const tot = ss.reduce((a, s) => a + s.total, 0);
-    cells.push(h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, m.name), h('small', {}, m.owner ? 'Sees everything' : 'PIN ' + m.pin + ' · can sell, scan, receive stock, take credit payments')),
+    cells.push(h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, m.name), h('small', {}, m.owner ? 'Sees everything' : (m.role === 'manager' ? 'Manager' : 'Seller') + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · PIN ' + m.pin)),
       h('div', { class: 'pnum' }, h('b', {}, money(tot)), h('small', {}, ss.length + ' sales today')),
       h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => showSellerSales(m.name, m.id, today, now, 'today') }, 'Sales'),
         m.owner ? null : h('button', { class: 'btn sm ghost', onclick: () => edit(m) }, 'Edit'),
         m.owner ? null : h('button', { class: 'btn sm ghost', onclick: () => { C.S.mailTo = m.id; box.parentNode.parentNode.querySelector('[data-k="messages"]').click(); } }, 'Message'))));
   }
   function edit(m) {
-    const f = { name: inp({ value: m ? m.name : '', placeholder: 'e.g. Wanjiku' }), pin: inp({ value: m ? m.pin : '', inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }) };
-    const close = modal(m ? 'Edit seller' : 'Add a seller', h('div', {}, field('Name', f.name), field('PIN (they sign in with it)', f.pin, 'Every sale they make carries their name. Give each seller their own PIN.'),
+    const f = { name: inp({ value: m ? m.name : '', placeholder: 'e.g. Wanjiku' }), pin: inp({ value: m ? m.pin : '', inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }), phone: inp({ type: 'tel', inputmode: 'tel', value: m && m.phone ? showPhone(m.phone) : '', placeholder: '07xx xxx xxx' }), role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['manager', 'Manager: also sees money, costs and settings']], m && m.role ? m.role : 'cashier') };
+    const close = modal(m ? 'Edit seller' : 'Add a seller', h('div', {}, field('Name', f.name), field('Phone number', f.phone), field('Role', f.role), field('Password / PIN (they sign in with it)', f.pin, 'Every sale they make carries their name. Give each seller their own PIN.'),
       h('div', { class: 'row end' }, m ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Remove ' + m.name + '? Their past sales stay in the reports.')) { await C.deleteStaff(m.id); close(); refresh(); } } }, 'Remove') : null,
-        h('button', { class: 'btn', onclick: async () => { try { await C.saveStaff({ ...(m || {}), name: f.name.value, pin: f.pin.value }); close(); refresh(); } catch (e) { toast(e.message, 3500); } } }, 'Save'))));
+        h('button', { class: 'btn', onclick: async () => { try { await C.saveStaff({ ...(m || {}), name: f.name.value, pin: f.pin.value, phone: f.phone.value, role: f.role.value }); close(); refresh(); } catch (e) { toast(e.message, 3500); } } }, 'Save'))));
   }
   add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Sellers'), h('button', { class: 'btn sm', onclick: () => edit(null) }, '+ Add a seller')), cells,
     h('small', {}, 'Sellers sign in with their own PIN. The owner PIN still sees money and settings. Sellers appear on the other phones once those phones sync.'));
@@ -84,6 +84,25 @@ export function smsPhoneCard() {
   return card;
 }
 
+// Owner fills in the seller's name, phone, role and password; the seller gets one WhatsApp message with a link that joins the hub for them.
+function invite(info) {
+  const f = { name: inp({ placeholder: 'e.g. Wanjiku' }), phone: inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }), pin: inp({ inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }),
+    role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['manager', 'Manager: also sees money, costs and settings']], 'cashier') };
+  const ip = (info.ips && info.ips[0]) || ''; const key = info.key;
+  const close = modal('Invite a seller', h('div', {}, field('Name', f.name), field('Phone number (WhatsApp)', f.phone), field('Role', f.role), field('Password / PIN they will sign in with', f.pin, 'Choose it for them, 4 to 8 digits. It goes in the message, so send it only to them.'),
+    !ip ? h('p', { class: 'bad' }, 'Turn on this phone\'s hotspot or wifi first, so the link has an address.') : null,
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
+      try {
+        if (!ip) throw new Error('Turn on the hotspot or wifi first');
+        const ph = normPhone(f.phone.value); if (!ph) throw new Error('Phone number looks wrong');
+        await C.saveStaff({ name: f.name.value, pin: f.pin.value, phone: ph, role: f.role.value });
+        const addr = ip + ':' + info.port; const link = 'http://' + addr + '/#join=' + key;
+        const msg = 'Hello ' + f.name.value.trim().split(' ')[0] + ', you are invited to sell for ' + C.S.shop.name + ' on DukaPOS (' + (f.role.value === 'manager' ? 'Manager' : 'Seller') + ').\n\n1. Connect your phone to the shop wifi or hotspot.\n2. Open this link: ' + link + '\n3. Sign in with your PIN: ' + f.pin.value + '\n\nUsing the DukaPOS app? Go to More > Settings > Shop hub > Join, address ' + addr + ' and key ' + key + '.\nKeep this message private.';
+        close(); openLink('https://wa.me/' + ph + '?text=' + encodeURIComponent(msg)); toast('Seller added. WhatsApp opened with the invite.', 4500);
+      } catch (e) { toast(e.message, 4000); }
+    } }, 'Save and send on WhatsApp'))));
+}
+
 export function hubCard() {
   const card = h('div', { class: 'card', id: 'hub-card' }, h('h4', {}, 'Shop hub (no internet needed)'));
   const redraw = () => card.replaceWith(hubCard());
@@ -97,7 +116,7 @@ export function hubCard() {
         h('div', { class: 'hubbox' }, h('div', {}, 'Address: ', h('b', {}, (info.ips.length ? info.ips : ['(turn on hotspot or wifi)']).map((ip) => ip + ':' + info.port).join('  or  '))), h('div', {}, 'Key: ', h('b', {}, info.key))),
         h('small', {}, 'Turn on this phone\'s mobile hotspot (or use the shop wifi). On each seller phone: More > Settings > Shop hub > Join, then type the address and key.'),
         h('div', { class: 'hubbox' }, h('b', {}, 'On a computer: '), 'open ', h('b', {}, (info.ips[0] ? 'http://' + info.ips[0] + ':' + info.port : 'http://<phone address>:' + info.port)), ' in Chrome or Edge (same wifi or this hotspot), then type the key. Nothing to install.'),
-        h('div', { class: 'row' }, h('button', { class: 'btn ghost danger', onclick: async () => { B().hubStop(); await Sync.leaveHub(); redraw(); } }, 'Stop being the hub')));
+        h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: () => invite(info) }, 'Invite a seller by WhatsApp'), h('button', { class: 'btn ghost danger', onclick: async () => { B().hubStop(); await Sync.leaveHub(); redraw(); } }, 'Stop being the hub')));
     } else {
       card.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => {
         try { const k = JSON.parse(B().hubStart('')); await Sync.joinHub('127.0.0.1:' + k.port, k.key); toast('This phone is now the shop hub'); } catch (e) { toast(e.message, 4000); } redraw(); } }, 'Make this phone the hub')));

@@ -66,6 +66,7 @@ export async function boot() {
   db.persist();
   state.shop = {
     name: await db.getSetting('shopName', 'My Shop'),
+    logo: await db.getSetting('logo', ''), credHour: await db.getSetting('credHour', 10), siteUrl: await db.getSetting('siteUrl', ''),
     phone: await db.getSetting('shopPhone', ''),
     footer: await db.getSetting('footer', 'Thank you for shopping with us'),
     ownerPin: await db.getSetting('ownerPin', ''),
@@ -99,21 +100,23 @@ export async function boot() {
   await loadMethods();
 }
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
-const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway'];
+const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway', 'logo', 'credHour'];
 const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
 export async function applyConfig(rec) {
-  for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); }
+  for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); dispatchEvent(new Event('shopchanged')); }
 }
 export async function saveShop(patch) {
   let shared = false;
   for (const [k, v] of Object.entries(patch)) { state.shop[k] = v; await db.setSetting(k === 'name' ? 'shopName' : k === 'phone' ? 'shopPhone' : k, v); if (CFG_KEYS.includes(k)) shared = true; }
   if (shared) { const rec = { id: 'shop' }; for (const k of CFG_KEYS) rec[k] = state.shop[k]; await db.put('config', rec); }
+  dispatchEvent(new Event('shopchanged'));
 }
 export async function loadStaff() { state.staff = (await db.all('staff')).filter((x) => !x.deleted).sort((a, b) => a.name.localeCompare(b.name)); }
 export async function saveStaff(m) {
   m.name = String(m.name || '').trim(); m.pin = String(m.pin || '').trim();
   if (!m.name) throw new Error('Name needed');
   if (!/^\d{4,8}$/.test(m.pin)) throw new Error('PIN must be 4 to 8 digits');
+  if (m.phone) m.phone = normPhone(m.phone) || '';
   if (!state.shop.ownerPin) throw new Error('Set an owner PIN first (More > Settings > Staff PINs), so you can still sign in as the owner once sellers have PINs');
   if (m.pin === state.shop.ownerPin || m.pin === state.shop.cashierPin || state.staff.some((x) => x.pin === m.pin && x.id !== m.id)) throw new Error('Another person already uses that PIN');
   await db.put('staff', m); await loadStaff(); return m;
@@ -160,6 +163,7 @@ export async function saveProduct(p) {
   p.barcode = String(p.barcode || '').trim();
   p.vat = p.vat || 'B';
   p.supplierId = p.supplierId || '';
+  for (const k of ['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref']) p[k] = String(p[k] || '').trim();
   p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
   p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
@@ -182,6 +186,8 @@ export async function deleteProduct(id) {
   p.deleted = true; await db.put('products', p); await loadProducts();
 }
 // Exact barcode -> product; digits-only query of 3+ -> every barcode ending in it; else name words.
+// Everything a customer might ask a spare parts shop by: name, part numbers, brand, the car it fits, shelf.
+const partHay = (p) => [p.name, p.category, p.partNo, p.oeNo, p.brand, p.fits, p.xref, p.loc].filter(Boolean).join(' ').toLowerCase();
 export function findProducts(q, limit = 30) {
   q = String(q || '').trim().toLowerCase();
   if (!q) return state.products.slice(0, limit);
@@ -191,7 +197,9 @@ export function findProducts(q, limit = 30) {
   if (/^\d{3,}$/.test(q)) out = state.products.filter((p) => p.barcode && p.barcode.endsWith(q));
   if (!out.length) {
     const words = q.split(/\s+/);
-    out = state.products.filter((p) => words.every((w) => p.name.toLowerCase().includes(w) || (p.category || '').toLowerCase().includes(w) || (p.barcode || '').includes(w)));
+    out = state.products.filter((p) => { const hay = partHay(p); return words.every((w) => hay.includes(w) || (p.barcode || '').includes(w)); });
+    // part numbers are often typed without dashes or spaces
+    if (!out.length) { const k = q.replace(/[\s\-./]/g, ''); if (k.length >= 3) out = state.products.filter((p) => partHay(p).replace(/[\s\-./]/g, '').includes(k)); }
   }
   return out.slice(0, limit);
 }
@@ -221,6 +229,41 @@ export async function deleteSupplier(id) {
 export const orderText = (sup, lines) => 'Hello ' + sup.name.split(' ')[0] + ', this is ' + state.shop.name + '. Please supply: ' + lines.map((l) => l.name + ' x' + l.qty).join(', ') + '. Thank you.';
 export async function sendSupplierOrder(sup, lines) {
   await queueSms(sup.phone, orderText(sup, lines), 'supplier', { supplierId: sup.id }); flushOutbox();
+}
+
+// ---------- payables: what the shop owes its suppliers. The ledger lives on the supplier record, so it syncs with no new store. ----------
+// entry: { id, ts, kind: 'bill' (we owe more) | 'paid', amount, note, due (ms, bills only), ref, by }
+export const ledgerOf = (s) => (s.ledger || []).filter((e) => !e.deleted);
+export const owedTo = (s) => Math.round(ledgerOf(s).reduce((a, e) => a + (e.kind === 'bill' ? e.amount : -e.amount), 0) * 100) / 100;
+export const owedTotal = () => state.suppliers.reduce((a, s) => a + Math.max(0, owedTo(s)), 0);
+export async function addLedgerEntry(sid, { kind, amount, note = '', due = null, ref = '' }) {
+  const s = await db.get('suppliers', sid); if (!s) throw new Error('Supplier not found');
+  amount = num(amount); if (!(amount > 0)) throw new Error('Amount must be above 0');
+  if (kind !== 'bill' && kind !== 'paid') throw new Error('Bad entry');
+  s.ledger = [...(s.ledger || []), { id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ts: Date.now(), kind, amount, note: String(note).trim(), due: due || null, ref: String(ref).trim(), by: myName() }];
+  await db.put('suppliers', s); await loadSuppliers(); return s;
+}
+export async function editLedgerEntry(sid, eid, patch) {
+  const s = await db.get('suppliers', sid); const e = (s.ledger || []).find((x) => x.id === eid); if (!e) return;
+  if (patch.amount !== undefined) { const a = num(patch.amount); if (!(a > 0)) throw new Error('Amount must be above 0'); e.amount = a; }
+  for (const k of ['note', 'due', 'ref']) if (patch[k] !== undefined) e[k] = patch[k];
+  await db.put('suppliers', s); await loadSuppliers();
+}
+export async function deleteLedgerEntry(sid, eid) {
+  const s = await db.get('suppliers', sid); const e = (s.ledger || []).find((x) => x.id === eid); if (!e) return;
+  e.deleted = true; await db.put('suppliers', s); await loadSuppliers();
+}
+// Bills that are late or due within `days` days, oldest first. A payment is taken off the oldest bills first.
+export function billsDue(days = 3) {
+  const out = [];
+  for (const s of state.suppliers) {
+    let credit = ledgerOf(s).filter((e) => e.kind === 'paid').reduce((a, e) => a + e.amount, 0);
+    for (const e of ledgerOf(s).filter((x) => x.kind === 'bill').sort((a, b) => a.ts - b.ts)) {
+      const left = Math.max(0, e.amount - credit); credit = Math.max(0, credit - e.amount);
+      if (left > 0.5 && e.due && e.due - Date.now() <= days * 864e5) out.push({ s, e, left });
+    }
+  }
+  return out.sort((a, b) => a.e.due - b.e.due);
 }
 
 export const lowStock = () => state.products.filter((p) => p.stock <= p.minStock);
@@ -335,7 +378,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const d = new Date();
   const no = state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(seq).padStart(4, '0');
   const sale = {
-    no, ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
+    no, rid: newRid(), ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
     items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}) })),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
     ...(Object.keys(payTo).length ? { payTo } : {}),
@@ -484,6 +527,10 @@ export function vatBreakdown(sale) {
   return out;
 }
 export const vatTotal = (sale) => Object.values(vatBreakdown(sale)).reduce((a, x) => a + x.vat, 0);
+const newRid = () => (Math.random().toString(36).slice(2, 10) + '00000000').slice(0, 8);
+// The shop's website address (own domain, or the DukaPOS shop page) once it is published. Receipts link to it.
+export const receiptUrl = (sale) => (state.shop.siteUrl && sale && sale.rid ? state.shop.siteUrl + '/r/' + sale.rid : '');
+export const visitLine = () => (state.shop.siteUrl ? 'Visit us at ' + state.shop.siteUrl.replace(/^https?:\/\//, '') + ' to buy your products online' : '');
 export function receiptData(sale, balance = 0) {
   const sh = state.shop; const m = (n) => ksh(n).replace('KSh ', '');
   const pays = [];
@@ -496,7 +543,7 @@ export function receiptData(sale, balance = 0) {
   const vat = sh.vatOn ? Object.entries(vatBreakdown(sale)).filter(([, x]) => x.rate > 0).map(([k, x]) => ['VAT ' + VAT_NAMES[k] + ' incl', m(x.vat)]) : [];
   return { shop: sh.name, phone: sh.phone, pin: sh.vatOn ? sh.kraPin : '', no: sale.no, when: dateStr(sale.ts) + ' ' + timeStr(sale.ts),
     items: sale.items.map((i) => ({ name: i.name, qty: i.qty, price: m(i.price), total: m(i.qty * i.price) })),
-    discount: sale.discount ? m(sale.discount) : '', total: m(sale.total), pays, vat, balance: balance > 0 ? m(balance) : '', footer: sh.footer };
+    discount: sale.discount ? m(sale.discount) : '', total: m(sale.total), pays, vat, balance: balance > 0 ? m(balance) : '', footer: sh.footer, rid: sale.rid || '', link: receiptUrl(sale), visit: visitLine() };
 }
 
 // ---------- SMS outbox ----------
@@ -520,7 +567,15 @@ export function receiptText(sale, balance) {
   if (state.shop.vatOn) lines.push('Incl VAT ' + ksh(vatTotal(sale)) + (state.shop.kraPin ? ', PIN ' + state.shop.kraPin : ''));
   if (balance > 0) lines.push('Your balance: ' + ksh(balance));
   lines.push(state.shop.footer);
+  const link = receiptUrl(sale); if (link) lines.push('Your receipt: ' + link);
+  const vis = visitLine(); if (vis) lines.push(vis);
   return lines.join('. ').replace(/\.\./g, '.');
+}
+export async function queueReceipt(sale, balance) {
+  if (!state.shop.siteUrl || !sale.rid) return;
+  const q = (await db.getSetting('receiptQ', [])) || []; const d = receiptData(sale, balance);
+  q.push({ rid: d.rid, no: d.no, when: d.when, items: d.items, discount: d.discount, total: d.total, pays: d.pays, vat: d.vat, balance: d.balance, footer: d.footer });
+  await db.setSetting('receiptQ', q.slice(-300));
 }
 export const STOP_NOTE = ' Reply STOP to opt out.';
 export async function outboxList() { return (await db.all('outbox')).sort((a, b) => b.ts - a.ts); }
@@ -609,13 +664,26 @@ export async function sendCreditReminder(c) {
 export async function setRemindersOff(cid, off, by = 'owner') {
   const c = await db.get('customers', cid); c.remindersOff = !!off; c.stoppedBy = off ? by : ''; await db.put('customers', c);
 }
+// Reminder texts go out at one fixed hour (default 10:00), not whenever the till happens to be open.
+export const credHour = () => { const h = Number(state.shop.credHour); return h >= 0 && h <= 23 && state.shop.credHour !== '' && state.shop.credHour != null ? h : 10; };
+const isDue = (c, at, gap) => {
+  if (c.remindersOff || c.optOutCredit || (c.nagCount || 0) >= 20) return false;
+  const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || at) + gap;
+  if (at < first) return false;
+  return !(c.lastNag && at - c.lastNag < gap - 3600000);
+};
+// Who will be texted at the next send time (today's hour if it is still ahead, otherwise tomorrow's).
+export async function nextReminders() {
+  const now = new Date(); const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), credHour()).getTime();
+  const when = at > now.getTime() ? at : at + 864e5; const gap = gapMs();
+  const list = (await debtors()).filter((c) => isDue(c, when, gap));
+  return { when, list, total: list.reduce((a, d) => a + d.balance, 0) };
+}
 export async function creditReminders() {
+  if (new Date().getHours() < credHour()) return 0;
   const ds = await debtors(); let n = 0; const now = Date.now(); const gap = gapMs();
   for (const c of ds) {
-    if (c.remindersOff || c.optOutCredit) continue;
-    const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || now) + gap;
-    if (now < first || (c.nagCount || 0) >= 20) continue;
-    if (c.lastNag && now - c.lastNag < gap - 3600000) continue;
+    if (!isDue(c, now, gap)) continue;
     await sendCreditReminder(c); n++;
   }
   return n;
@@ -697,7 +765,7 @@ export function login(pin) {
   if (!ownerPin && !cashierPin && !state.staff.length) { state.role = 'owner'; return 'owner'; }
   if (ownerPin && pin === ownerPin) { state.role = 'owner'; return 'owner'; }
   const m = state.staff.find((x) => x.pin === pin);
-  if (m) { state.role = 'cashier'; state.user = { id: m.id, name: m.name }; return 'cashier'; }
+  if (m) { state.role = m.role === 'manager' ? 'owner' : 'cashier'; state.user = { id: m.id, name: m.name }; return state.role; }
   if (cashierPin && pin === cashierPin) { state.role = 'cashier'; return 'cashier'; }
   return null;
 }

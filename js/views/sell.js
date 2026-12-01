@@ -3,7 +3,7 @@ import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, 
 import { modal, field, inp, sel, askPin, confirmBox, gotoSettings } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode } from '../lookup.js';
-import { receiptBytes, toBase64 } from '../escpos.js';
+import { receiptBytes, toBase64, logoRaster } from '../escpos.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 
@@ -80,7 +80,7 @@ export function render() {
         h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
   }
   const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
-    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left') + (p.sellBy === 'weight' ? ' · by weight' : '')));
+    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left') + (p.sellBy === 'weight' ? ' · by weight' : '')), (p.partNo || p.brand || p.loc) ? h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')) : null);
 
   // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
   const pickFound = (p, code) => {
@@ -258,6 +258,7 @@ export function render() {
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
         cart = []; discount = 0; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
+        C.queueReceipt(sale, bal).then(() => import('./online.js')).then((m) => m.flushReceipts()).catch(() => {});
         showReceipt(sale, bal);
       } catch (e) { toast(e.message); btn.disabled = false; }
     };
@@ -289,7 +290,7 @@ export function render() {
 export function receiptHtml(sale, balance) {
   const shop = C.S.shop;
   return h('div', { class: 'receipt' },
-    h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null, shop.vatOn && shop.kraPin ? h('div', { class: 'c' }, 'PIN ' + shop.kraPin) : null,
+    shop.logo ? h('div', { class: 'c' }, h('img', { src: shop.logo, alt: '', style: 'max-width:60%;max-height:80px' })) : null, h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null, shop.vatOn && shop.kraPin ? h('div', { class: 'c' }, 'PIN ' + shop.kraPin) : null,
     h('div', { class: 'c' }, 'Receipt ' + sale.no), h('div', { class: 'c' }, dateStr(sale.ts) + ' ' + timeStr(sale.ts)), h('hr'),
     sale.items.map((i) => h('div', { class: 'rl' }, h('span', {}, i.name + (i.qty !== 1 ? ' x' + i.qty : '')), h('span', {}, money(i.qty * i.price)))),
     h('hr'),
@@ -303,12 +304,12 @@ export function receiptHtml(sale, balance) {
     sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
     shop.vatOn ? C.receiptData(sale).vat.map(([k, v]) => h('div', { class: 'rl' }, h('span', {}, k), h('span', {}, v))) : null,
     balance > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Your balance'), h('span', {}, money(balance))) : null,
-    h('hr'), h('div', { class: 'c' }, shop.footer));
+    h('hr'), h('div', { class: 'c' }, shop.footer), C.visitLine() ? h('div', { class: 'c' }, C.visitLine()) : null, C.receiptUrl(sale) ? h('div', { class: 'c' }, h('small', {}, C.receiptUrl(sale))) : null);
 }
 
-export function doPrint(sale, balance) {
+export async function doPrint(sale, balance) {
   const B = window.AndroidBridge; const sh = C.S.shop;
-  if (B && B.btPrint && sh.printer) { B.btPrint(sh.printer, toBase64(receiptBytes(C.receiptData(sale, balance), Number(sh.paper) || 32))); toast('Printing...'); return; }
+  if (B && B.btPrint && sh.printer) { const w = Number(sh.paper) || 32; const rc = C.receiptData(sale, balance); rc.logoBytes = await logoRaster(sh.logo, w > 40 ? 576 : 384); B.btPrint(sh.printer, toBase64(receiptBytes(rc, w))); toast('Printing...'); return; }
   printReceipt();
 }
 

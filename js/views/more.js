@@ -10,6 +10,7 @@ import * as esc from '../escpos.js';
 import { checkUpdate, downloadUpdate } from '../update.js';
 import { teamPanel, messagesPanel, hubCard, smsPhoneCard } from './team.js';
 import { methodsCard } from './paymethods.js';
+import { logoFromFile } from '../photo.js';
 import { onlinePanel } from './online.js';
 window.__esc = esc;
 
@@ -98,22 +99,34 @@ async function outboxPanel() {
   return box;
 }
 
+// Shop logo: shows on the top bar, the printed and shared receipt, and the online shop page.
+function logoBox() {
+  const box = h('div', { class: 'field' });
+  const draw = () => {
+    const lg = C.S.shop.logo;
+    const pick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { const d = await logoFromFile(pick.files[0]); await C.saveShop({ logo: d }); toast('Logo saved. It now shows on receipts.'); draw(); } catch (e) { toast(e.message); } } });
+    box.replaceChildren(h('span', {}, 'Shop logo (shown on receipts and your online shop)'), h('div', { class: 'row wrap' }, lg ? h('img', { src: lg, alt: '', style: 'max-height:56px;max-width:140px;border:1px solid #ddd;border-radius:.4rem;background:#fff' }) : h('small', {}, 'No logo yet'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => pick.click() }, lg ? 'Change logo' : 'Add logo'), lg ? h('button', { class: 'btn sm ghost danger', type: 'button', onclick: async () => { await C.saveShop({ logo: '' }); draw(); } }, 'Remove') : null, pick));
+  };
+  draw(); return box;
+}
+
 async function settingsPanel() {
   const s = C.S.shop;
   const prevLang = s.lang || 'en';
   const f = { name: inp({ value: s.name }), phone: inp({ value: s.phone, type: 'tel' }), footer: inp({ value: s.footer }), low: inp({ type: 'number', value: s.lowDefault }), op: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.ownerPin, placeholder: 'Owner PIN (blank = no login)' }), cp: inp({ type: 'password', inputmode: 'numeric', maxlength: 8, value: s.cashierPin, placeholder: 'Cashier PIN' }),
     share: inp({ type: 'checkbox', checked: s.shareNames !== false }),
-    gap: inp({ type: 'number', min: 1, value: s.credGap || 2 }), pay: inp({ value: s.payInfo || '', placeholder: 'e.g. Till 5551234' }),
+    gap: inp({ type: 'number', min: 1, value: s.credGap || 2 }), hour: inp({ type: 'number', min: 0, max: 23, value: C.credHour() }), pay: inp({ value: s.payInfo || '', placeholder: 'e.g. Till 5551234' }),
     kra: inp({ value: s.kraPin, placeholder: 'e.g. P051234567Z' }), vat: inp({ type: 'checkbox', checked: !!s.vatOn }), lang: sel([['en', 'English'], ['sw', 'Kiswahili']], s.lang || 'en') };
   const restore = () => { const i = h('input', { type: 'file', accept: '.json', onchange: async () => { try { if (!(await confirmBox('Replace ALL data on this device with the backup?', 'Restore'))) return; await db.importAll(JSON.parse(await i.files[0].text())); await C.boot(); toast('Restored'); location.reload(); } catch (e) { toast(e.message); } } }); i.click(); };
   const connected = !!(window.AndroidBridge);
   return h('div', {},
-    h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
+    h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), logoBox(), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
       h('h4', {}, 'Product catalogue'), h('label', { class: 'chk' }, f.share, h('span', {}, 'Share my product names and barcodes with other DukaPOS shops, and use theirs. Never prices, stock or customers.')),
-      h('h4', {}, 'Credit reminders'), h('div', { class: 'grid2' }, field('Text customers who owe every (days)', f.gap), field('How they pay you (shown in the text)', f.pay)),
+      h('h4', {}, 'Credit reminders'), h('div', { class: 'grid2' }, field('Text customers who owe every (days)', f.gap), field('Send the texts at (hour, 0 to 23)', f.hour, 'The evening before, the app tells you who will be texted.')), methodsCard({ compact: true }), field('Other words for how to pay (used only when no payment method is set above)', f.pay),
       h('h4', {}, 'Tax (KRA)'), h('label', { class: 'chk' }, f.vat, h('span', {}, 'My prices include VAT: show VAT and my KRA PIN on receipts')), field('KRA PIN', f.kra, 'Receipts show VAT by tax class. Sending receipts live to KRA (eTIMS) needs your KRA device approval and is a separate step.'),
       h('h4', {}, 'Staff PINs'), h('div', { class: 'grid2' }, field('Owner PIN', f.op, 'Sees money, costs, settings'), field('Cashier PIN', f.cp, 'Can sell, scan, receive stock, take credit payments')),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), credGap: Math.max(1, Number(f.gap.value) || 2), shareNames: f.share.checked, payInfo: f.pay.value.trim(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { await C.saveShop({ name: f.name.value, phone: f.phone.value, footer: f.footer.value, lowDefault: num(f.low.value) || 5, ownerPin: f.op.value, cashierPin: f.cp.value, kraPin: f.kra.value.trim().toUpperCase(), credGap: Math.max(1, Number(f.gap.value) || 2), credHour: Math.min(23, Math.max(0, Math.round(Number(f.hour.value)) || 0)), shareNames: f.share.checked, payInfo: f.pay.value.trim(), vatOn: f.vat.checked, lang: f.lang.value }); toast('Saved'); if (f.lang.value !== prevLang) location.reload(); } }, t('Save settings')))),
     methodsCard(),
     cloudCard(),
     hubCard(),

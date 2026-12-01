@@ -7,11 +7,33 @@ import { modal, field, inp, sel, confirmBox, settingsLink } from '../ui.js';
 
 const call = (path, body) => Sync.api(path, body || {});
 
+// The address receipts link to: the shop's own domain when it has one, otherwise the DukaPOS shop page.
+async function setSite(pageUrl) {
+  const dom = (await db.getSetting('domainInfo', {})) || {}; const site = dom.domain ? 'https://' + dom.domain : pageUrl || (await db.getSetting('onlineUrl', ''));
+  if (site && site !== C.S.shop.siteUrl) { C.S.shop.siteUrl = site; await db.setSetting('siteUrl', site); }
+}
+
+// Receipts made while offline wait here and go up to the shop website when there is a connection, so the link in the text works.
+let flushing = 0;
+export async function flushReceipts() {
+  if (flushing) return;
+  const q = (await db.getSetting('receiptQ', [])) || []; if (!q.length || !navigator.onLine || !Sync.status().linked || (await db.getSetting('plan', '')) !== 'shop') return;
+  flushing = 1;
+  try { const sent = new Set(); for (let i = 0; i < q.length; i += 25) { await call('/shop/receipts', { receipts: q.slice(i, i + 25) }); q.slice(i, i + 25).forEach((r) => sent.add(r.rid)); }
+    const now = (await db.getSetting('receiptQ', [])) || []; await db.setSetting('receiptQ', now.filter((r) => !sent.has(r.rid))); } catch { /* next time */ } finally { flushing = 0; }
+}
+
+// Visits, product views, add-to-cart and WhatsApp taps on the online shop in the last 7 days. The bell tells the owner when buyers are active.
+export async function pullStats() {
+  const r = await call('/shop/stats', { days: 7 }); await db.setSetting('shopStats', { ...r, at: Date.now() }); if ((await db.getSetting('buzzSeen', null)) === null) await db.setSetting('buzzSeen', buzzTotals(r)); return r;
+}
+export const buzzTotals = (st) => (st && st.products ? st.products.reduce((a, p) => ({ wa: a.wa + p.wa, cart: a.cart + p.cart, view: a.view + p.view }), { wa: 0, cart: 0, view: 0 }) : { wa: 0, cart: 0, view: 0 });
+
 export async function publishShop() {
   const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
   const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '', featured: p.featured === true }));
-  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', whatsapp: o.whatsapp || '', items });
-  await db.setSetting('onlineUrl', r.url);
+  const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', logo: s.logo || '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', whatsapp: o.whatsapp || '', items });
+  await db.setSetting('onlineUrl', r.url); await setSite(r.url);
   // photos: only the ones that changed since the last publish, one small request each
   const sent = (await db.getSetting('onlinePhotos', {})) || {};
   for (const it of items) {
@@ -36,14 +58,15 @@ export function watchOrders(onNew) {
     try {
       if (!navigator.onLine || !Sync.status().linked || (await db.getSetting('plan', '')) !== 'shop') return;
       const n = await pullOrders(); if (n) onNew(n);
-      const fp = C.S.products.filter((p) => p.online !== false).map((p) => p.id + ':' + p.stock + ':' + p.price).join('|');
+      await setSite(); flushReceipts(); const sa = ((await db.getSetting('shopStats', {})) || {}).at || 0; if (Date.now() - sa > 10 * 60000) pullStats().catch(() => {});
+      const fp = C.S.shop.name + C.S.shop.logo.length + C.S.products.filter((p) => p.online !== false).map((p) => p.id + ':' + p.stock + ':' + p.price).join('|');
       if (fp !== await db.getSetting('onlineFp', '') && await db.getSetting('onlineUrl', '')) { await publishShop(); await db.setSetting('onlineFp', fp); } // keeps the page's stock and prices current
     } catch { /* try later */ }
   };
   setInterval(tick, 90000); setTimeout(tick, 8000);
 }
 export async function refreshPlan() {
-  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); await db.setSetting('domainInfo', { domain: j.domain || '', renews: j.domainRenews || 0 }); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
+  try { const j = await Sync.api('/status', {}); await db.setSetting('plan', j.plan || 'cloud'); await db.setSetting('domainInfo', { domain: j.domain || '', renews: j.domainRenews || 0 }); await setSite(); return j.plan || 'cloud'; } catch { return await db.getSetting('plan', ''); }
 }
 
 const normWa = (v) => { const d = String(v || '').replace(/[^\d]/g, ''); return d.startsWith('0') ? '254' + d.slice(1) : d; };
@@ -82,6 +105,15 @@ export async function onlinePanel() {
     modal('Products on the online shop', h('div', {}, h('small', {}, 'Tick what customers can see. Tick Featured for the products you want at the top of your shop, like the deals shown first on Jumia.'), list));
   }
 
+  const st = (await db.getSetting('shopStats', {})) || {}; const tot = buzzTotals(st);
+  add(box, h('div', { class: 'card' }, h('h4', {}, 'How your shop is doing (last 7 days)'),
+    st.at ? h('div', {}, h('div', { class: 'statline' }, h('span', {}, st.visits + ' visit' + (st.visits === 1 ? '' : 's')), h('span', {}, tot.view + ' product views'), h('span', {}, tot.cart + ' added to cart'), h('span', {}, tot.wa + ' WhatsApp taps')),
+      (st.products || []).length ? st.products.slice(0, 6).map((p) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, p.name || 'Product')), h('div', { class: 'pnum' }, h('small', {}, p.view + ' views · ' + p.cart + ' in cart · ' + p.wa + ' WhatsApp')))) : h('div', { class: 'empty' }, 'No activity yet. Share your shop link.'))
+      : h('div', { class: 'empty' }, 'Numbers appear here after people visit your shop.'),
+    h('small', {}, 'The bell tells you when customers tap WhatsApp or add things to their cart.')),
+    h('div', { class: 'card' }, h('h4', {}, 'Sell on Jiji, Pigiame and Jumia'), h('p', {}, 'Coming soon: one tap to post your products as ads on these marketplaces, with the same prices and photos. We are working with them on this.'),
+      ['Jiji', 'Pigiame', 'Jumia'].map((n) => h('label', { class: 'chk' }, inp({ type: 'checkbox', disabled: true }), h('span', {}, 'Auto-post to ' + n + ' (coming soon)')))));
+  await db.setSetting('buzzSeen', buzzTotals(st));
   const orders = h('div', {}); add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Orders'), h('button', { class: 'btn sm ghost', onclick: async () => { try { const n = await pullOrders(); toast(n ? n + ' new order(s)' : 'No new orders'); } catch (e) { toast(e.message, 4000); } redraw(); } }, 'Check now')), orders);
   const cache = await db.getSetting('orders', {}); const list = Object.values(cache).sort((a, b) => b.created - a.created);
   const label = { new: 'New', accepted: 'Confirmed', ready: 'Ready', done: 'Done', cancelled: 'Cancelled' };

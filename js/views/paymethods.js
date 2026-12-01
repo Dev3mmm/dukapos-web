@@ -3,10 +3,17 @@ import * as C from '../core.js';
 import { h, toast } from '../util.js';
 import { modal, field, inp, sel, confirmBox } from '../ui.js';
 
-export function methodsCard() {
-  const card = h('div', { class: 'card', id: 'methods-card' }, h('h4', {}, 'Payment methods'));
-  const redraw = () => card.replaceWith(methodsCard());
-  card.append(h('p', {}, 'The ways customers can pay you. These appear in the till, on receipts, in credit reminder texts and on your online shop. Tick "Tell customers" for the ones they should see.'));
+// compact = the same list shown inside Settings > Credit reminders. Both copies refresh together when one is changed.
+export function methodsCard({ compact = false } = {}) {
+  const card = h('div', compact ? { class: 'inner' } : { class: 'card', id: 'methods-card' });
+  const redraw = () => dispatchEvent(new Event('methodschanged'));
+  const onChange = () => { if (!card.isConnected) { removeEventListener('methodschanged', onChange); return; } build(); };
+  addEventListener('methodschanged', onChange);
+  function build() { card.replaceChildren(...body()); }
+  function body() {
+  const out = []; const card = { append: (...x) => out.push(...x) };
+  if (!compact) card.append(h('h4', {}, 'Payment methods'), h('p', {}, 'The ways customers can pay you. These appear in the till, on receipts, in credit reminder texts and on your online shop. Tick "Tell customers" for the ones they should see.'));
+  else card.append(h('small', {}, 'How customers pay you. These words go into the reminder text. Add, change or remove a way to pay here.'));
   for (const m of C.S.methods) {
     const t = C.METHOD_TYPES[m.type]; const txt = C.methodText(m);
     card.append(h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, m.label), h('small', {}, (t ? t.label : m.type) + (txt ? ' · ' + txt : ''))),
@@ -16,6 +23,8 @@ export function methodsCard() {
   if (!C.S.methods.length) card.append(h('div', { class: 'empty' }, 'No payment methods yet.'));
   card.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => edit(null) }, '+ Add a payment method')),
     C.payInfoText() ? h('small', {}, 'Customers are told: Please pay ' + C.payInfoText()) : null);
+  return out;
+  }
 
   function edit(m0) {
     const m = { ...(m0 || { type: '', show: true }) };
@@ -35,5 +44,6 @@ export function methodsCard() {
     typeSel.addEventListener('change', drawFields);
     close = modal(m0 ? 'Edit payment method' : 'Add a payment method', h('div', {}, field('Type', typeSel), body)); drawFields();
   }
+  build();
   return card;
 }

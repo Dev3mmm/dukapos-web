@@ -38,7 +38,7 @@ export function render() {
   }
   const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
   const row = (p) => h('div', { class: 'prow' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
-    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.barcode, p.category].filter(Boolean).join(' · ')), expTag(p)),
+    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')), p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, expTag(p)),
     h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
     h('div', { class: 'pact' },
       h('button', { class: 'btn sm', onclick: () => receive(p) }, t('+ Stock')),
@@ -102,6 +102,9 @@ export function render() {
       supplier: sel([['', 'No supplier']].concat(C.S.suppliers.map((x) => [x.id, x.name])), p.supplierId || ''),
       reorder: inp({ type: 'number', inputmode: 'decimal', value: p.reorderQty || '', placeholder: 'e.g. 24' }),
       desc: inp({ value: p.desc || '', maxlength: 300, placeholder: 'Short description for the online shop (optional)' }),
+      partNo: inp({ value: p.partNo || '', placeholder: 'e.g. 04465-02220' }), oeNo: inp({ value: p.oeNo || '', placeholder: 'OE / genuine number' }), brand: inp({ value: p.brand || '', placeholder: 'e.g. Toyota, Bosch, TRW' }),
+      grade: sel([['', 'Grade (optional)'], ['OE', 'OE / genuine'], ['Aftermarket', 'Aftermarket'], ['Used', 'Used (ex-Japan)'], ['Reconditioned', 'Reconditioned']], p.grade || ''),
+      fits: inp({ value: p.fits || '', placeholder: 'e.g. Toyota Corolla 2008-2013; Probox; Fielder' }), loc: inp({ value: p.loc || '', placeholder: 'e.g. A3, back store' }), xref: inp({ value: p.xref || '', placeholder: 'Other part numbers that replace it' }),
       sellBy: sel([['', 'By the piece (1, 2, 3...)'], ['weight', 'By weight or length (customer says how much)']], p.sellBy || ''),
     };
     const pk0 = C.packsOf(p); const pk = [0, 1, 2].map((n) => ({ name: inp({ value: pk0[n] ? pk0[n].name : '', placeholder: ['e.g. 2 tabs', 'e.g. strip', 'e.g. box'][n] }), qty: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].qty : '', placeholder: 'units' }), price: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].price : '', placeholder: 'price' }) }));
@@ -139,7 +142,7 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(),
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
         const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; } close(); draw(); toast('Saved');
@@ -147,6 +150,7 @@ export function render() {
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
       field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), note,
+      h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
       h('details', {}, h('summary', {}, 'Online shop: photo and description'), photoBox(p), field('Description', f.desc)),
@@ -182,15 +186,15 @@ export function render() {
       const txt = await f.files[0].text(); const rows = csvParse(txt); if (rows.length < 2) return toast('File is empty');
       const head = rows[0].map((x) => x.trim().toLowerCase());
       const col = (...names) => head.findIndex((x) => names.includes(x));
-      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit') };
+      const ix = { name: col('name', 'product', 'item'), barcode: col('barcode', 'code'), price: col('price', 'selling price', 'sell'), cost: col('cost', 'buying price', 'cost price'), stock: col('stock', 'qty', 'quantity'), category: col('category'), unit: col('unit'), partNo: col('part no', 'part number', 'partno', 'part'), oeNo: col('oe no', 'oe number', 'oe'), brand: col('brand', 'make'), grade: col('grade'), fits: col('fits', 'fitment', 'vehicle'), loc: col('shelf', 'location', 'bin'), xref: col('replaces', 'cross reference', 'xref') };
       if (ix.name < 0) return toast('Need a "name" column');
       let ok = 0, bad = 0;
-      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: r[ix.name], barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs' }); ok++; } catch { bad++; } }
+      for (const r of rows.slice(1)) { try { await C.saveProduct({ name: r[ix.name], barcode: ix.barcode >= 0 ? r[ix.barcode] : '', price: ix.price >= 0 ? r[ix.price] : 0, cost: ix.cost >= 0 ? r[ix.cost] : 0, stock: ix.stock >= 0 ? r[ix.stock] : 0, category: ix.category >= 0 ? r[ix.category] : '', unit: ix.unit >= 0 ? r[ix.unit] || 'pcs' : 'pcs', ...Object.fromEntries(['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref'].map((k) => [k, ix[k] >= 0 ? r[ix[k]] : ''])) }); ok++; } catch { bad++; } }
       toast(ok + ' imported' + (bad ? ', ' + bad + ' skipped (duplicate barcode or no name)' : '')); draw();
     } }); f.click();
   }
   function exportCsv() {
-    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs']));
+    const rows = [['name', 'barcode', 'price', 'cost', 'stock', 'category', 'unit', 'part no', 'oe no', 'brand', 'grade', 'fits', 'shelf', 'replaces']].concat(C.S.products.map((p) => [p.name, p.barcode, p.price, p.cost, p.stock, p.category || '', p.unit || 'pcs', p.partNo || '', p.oeNo || '', p.brand || '', p.grade || '', p.fits || '', p.loc || '', p.xref || '']));
     download('products.csv', rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   }
 

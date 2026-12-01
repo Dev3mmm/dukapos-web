@@ -209,3 +209,6 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .alrt{display:flex;justify-content:space-between;align-items:center;gap:.6em;padding:.6em .7em;border-radius:.6em;margin-bottom:.4em;background:#fff3cd;border-left:5px solid #d99a1d}.alrt.red{background:#fde3e3;border-color:#c62828}.alrt small{display:block;color:#5b6b63}
 .chooserow{display:flex;justify-content:space-between;gap:.6em;align-items:center;border-bottom:1px solid #eef1ef;padding:.25em 0}.chk.star{color:#b26a00;white-space:nowrap}
 .warnbox{background:#fff7e0;border:1px solid #f1dfa5}.credit a{color:inherit;text-decoration:underline}
+
+.brand img{height:1.7em;width:auto;max-width:3.2em;object-fit:contain;vertical-align:middle;margin-right:.45em;border-radius:.3em;background:#fff}
+.inner{margin:.4rem 0 .8rem;padding:.5rem .6rem;border:1px dashed #cfd8d2;border-radius:.6rem}

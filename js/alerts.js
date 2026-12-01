@@ -5,6 +5,7 @@ import * as Sync from './sync.js';
 import { h, money, startOfDay } from './util.js';
 import { modal } from './ui.js';
 import { productReport, expiring } from './report.js';
+import { buzzTotals } from './views/online.js';
 
 const B = () => window.AndroidBridge;
 const TAB = { more: 'more', stock: 'stock', people: 'people', money: 'money' };
@@ -31,10 +32,17 @@ export async function concerns() {
     const stats = await C.stats(t0, t0 + 864e5);
     add({ key: 'lossday', tab: 'money', sub: 'losses', level: 'red', count: stats.count > 0 && stats.profit < 0 ? 1 : 0, title: 'Losing money today', detail: 'Profit so far is ' + money(Math.round(stats.profit)) + '. Check prices and costs in Money > Products.' });
     const ds = await C.debtors(); const over = ds.filter((d) => C.creditSchedule(d).overdue || (d.creditAt && now - d.creditAt > 30 * 864e5));
+    const nx = await C.nextReminders(); const hrs = (nx.when - now) / 36e5; const hh = String(C.credHour()).padStart(2, '0') + ':00';
+    add({ key: 'nextnag', tab: 'people', sub: 'credit', level: 'red', count: hrs <= 17 ? nx.list.length : 0, title: 'At ' + hh + (new Date(nx.when).getDate() === new Date().getDate() ? ' today' : ' tomorrow') + ' DukaPOS will text ' + nx.list.length + ' customer' + (nx.list.length === 1 ? '' : 's') + ' who owe ' + money(Math.round(nx.total)), detail: nx.list.slice(0, 5).map((d) => (d.name || d.phone) + ' ' + money(Math.round(d.balance))).join(', ') + (nx.list.length > 5 ? ' and ' + (nx.list.length - 5) + ' more' : '') + '. Open the credit book to change a date or stop a text.' });
+    const bd = C.billsDue(3); const late = bd.filter((x) => x.e.due < now).length;
+    add({ key: 'billsdue', tab: 'people', sub: 'owe', level: late ? 'red' : 'amber', count: bd.length, title: bd.length + ' supplier bill' + (bd.length === 1 ? ' is' : 's are') + (late ? ' late or due soon' : ' due soon') + ' (' + money(Math.round(bd.reduce((a, x) => a + x.left, 0))) + ')', detail: bd.slice(0, 4).map((x) => x.s.name + ' ' + money(Math.round(x.left))).join(', ') + '. Open You owe.' });
     add({ key: 'overdue', tab: 'people', sub: 'credit', level: 'amber', count: over.length, title: over.length + ' customer' + (over.length === 1 ? '' : 's') + ' late paying credit (' + money(Math.round(over.reduce((a, d) => a + d.balance, 0))) + ')', detail: 'Open the credit book to remind them.' });
   }
   const dom = (await db.getSetting('domainInfo', null)) || {};
   if (dom.domain && dom.renews) { const d = Math.ceil((dom.renews - now) / 864e5); add({ key: 'domain', tab: 'more', sub: 'online', level: d <= 14 ? 'red' : 'amber', count: d <= 45 ? 1 : 0, title: 'Your web address ' + dom.domain + (d > 0 ? ' renews in ' + d + ' days' : ' needs renewing now'), detail: 'The renewal is about KSh 2,350. Pay it so your online shop stays up.' }); }
+  const stt = (await db.getSetting('shopStats', {})) || {}; const seenB = (await db.getSetting('buzzSeen', null)); const tt = buzzTotals(stt);
+  if (seenB) { const nw = tt.wa - seenB.wa, nc = tt.cart - seenB.cart; const top = (stt.products || []).slice().sort((a, b) => b.wa * 5 + b.cart * 3 + b.view - (a.wa * 5 + a.cart * 3 + a.view))[0];
+    add({ key: 'shopbuzz', tab: 'more', sub: 'online', level: nw > 0 ? 'red' : 'amber', count: nw > 0 ? nw : nc > 0 ? nc : 0, title: nw > 0 ? nw + ' customer' + (nw === 1 ? '' : 's') + ' tapped WhatsApp to order from your online shop' : nc + ' item' + (nc === 1 ? '' : 's') + ' added to carts on your online shop', detail: top ? (top.name || 'A product') + ': ' + top.view + ' views, ' + top.cart + ' in cart, ' + top.wa + ' WhatsApp taps this week. Check your WhatsApp.' : 'Check your WhatsApp and the Online shop page.' }); }
   const gone = expiring(0).length; add({ key: 'expired', tab: 'stock', sub: 'exp', level: 'red', count: gone, title: gone + ' expired batch' + (gone === 1 ? '' : 'es') + ' still in stock', detail: 'Write them off so they are not sold.' });
   const soon = expiring(60).length - gone; add({ key: 'expsoon', tab: 'stock', sub: 'exp', level: 'amber', count: soon, title: soon + ' batch' + (soon === 1 ? '' : 'es') + ' expiring within 60 days', detail: '' });
   const low = C.lowStock(); const outs = low.filter((p) => p.stock <= 0).length;
@@ -71,7 +79,7 @@ async function notifyNew(list) {
   for (const c of list) {
     if (c.level !== 'red') continue;
     const prev = seen[c.key] || { n: 0, t: 0 };
-    if (c.count > prev.n || (c.count > 0 && now - prev.t > 6 * 3600e3 && c.key !== 'msgs')) {
+    if (c.count > prev.n || (c.count > 0 && now - prev.t > 6 * 3600e3 && !['msgs', 'shopbuzz', 'nextnag'].includes(c.key))) {
       nb.notify(c.key, c.key === 'msgs' ? 'New message' : 'DukaPOS needs you', (c.note || c.title) + (c.detail && c.key !== 'msgs' ? '. ' + c.detail.slice(0, 80) : ''), c.key === 'msgs' ? 'messages' : c.key.startsWith('sms') ? 'sms' : c.key === 'orders' ? 'orders' : c.key.startsWith('loss') ? 'losses' : c.key === 'expired' ? 'stock' : 'alerts');
       seen[c.key] = { n: c.count, t: now }; changed = true;
     }
