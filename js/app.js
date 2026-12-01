@@ -29,6 +29,7 @@ let deferredInstall;
 
 async function go(key, sub) {
   const tab = TABS.find((x) => x[0] === key); if (!tab) return;
+  if (C.S.role === 'loader' && key !== 'stock') { key = 'stock'; }
   if (tab[3] === 'owner' && !C.can('money')) { toast('Owner only'); return; }
   current = key;
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.k === key));
@@ -38,7 +39,7 @@ async function go(key, sub) {
 }
 
 function shell() {
-  const nav = h('nav', { class: 'nav' }, TABS.filter((t) => !t[3] || C.can('money')).map(([k, label]) => h('button', { 'data-k': k, onclick: () => go(k) }, h('i', { class: 'ico ico-' + k }), h('span', {}, t(label)))));
+  const nav = h('nav', { class: 'nav' }, TABS.filter((t) => (!t[3] || C.can('money')) && (C.S.role !== 'loader' || t[0] === 'stock')).map(([k, label]) => h('button', { 'data-k': k, onclick: () => go(k) }, h('i', { class: 'ico ico-' + k }), h('span', {}, t(label)))));
   const net = h('span', { id: 'net', class: 'net' });
   const upd = () => {
     const s = Sync.status();
@@ -75,7 +76,7 @@ function loginScreen() {
 async function start() {
   shell(); await C.loadWaiters();
   const hash = location.hash.replace('#', '') || 'sell';
-  go(TABS.some((t) => t[0] === hash) ? hash : 'sell');
+  go(C.S.role === 'loader' ? 'stock' : TABS.some((t) => t[0] === hash) ? hash : 'sell');
   background();
 }
 
@@ -97,7 +98,7 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
-  watchUpdates(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
+  watchUpdates(); startAlerts(); setTimeout(() => C.autoBackup(), 6000); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
   // Earlier versions saved a product's picture inside the product record (too big to sync): move it to the photo store and clean the record.
   if (!(await db.getSetting('productsCleaned', false))) { try { for (const p of await db.all('products')) { if ('__photo' in p || '__photoDel' in p) { if (p.__photo && !(await db.get('photos', p.id))) await db.put('photos', { id: p.id, data: p.__photo }); delete p.__photo; delete p.__photoDel; await db.put('products', p); } } await db.setSetting('productsCleaned', true); } catch { /* next start */ } }

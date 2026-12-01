@@ -6,10 +6,16 @@ import { lookupBarcode } from '../lookup.js';
 import { receiptBytes, toBase64, logoRaster } from '../escpos.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
+import { saveQuoteDialog, warrantyCheck } from './quotes.js';
 
 let cart = [];
 let discount = 0;
 let pendingCustomer = null;
+let level = 'retail'; // price list for this sale: retail or trade (garages and mechanics)
+let fromQuote = null;
+export function loadQuote(q) {
+  cart = q.items.map((i) => ({ ...i })); discount = q.discount || 0; level = q.level === 'trade' ? 'trade' : 'retail'; pendingCustomer = q.phone ? { phone: q.phone, name: q.name || '' } : null; fromQuote = q.id;
+}
 // An online order becomes a cart; the customer's phone and name are filled in at payment.
 export function loadOrder(o) {
   cart = o.items.map((i) => { const p = C.S.byId.get(i.id); return { pid: p ? p.id : null, name: i.name, price: i.price, cost: p ? p.cost : 0, qty: i.qty, unit: i.unit, vat: (p && p.vat) || 'B' }; });
@@ -35,7 +41,7 @@ export function render() {
     lastAdded.push({ pid: p.id, qty, mult }); if (lastAdded.length > 30) lastAdded.shift();
     const line = cart.find((l) => l.pid === p.id && (l.mult || 1) === mult);
     if (line) line.qty = Math.round((line.qty + qty) * 1000) / 1000;
-    else cart.push({ pid: p.id, name: o.name || p.name, price: o.price != null ? o.price : p.price, cost: (p.cost || 0) * mult, qty, unit: o.unit || p.unit, vat: p.vat || 'B', ...(mult !== 1 ? { mult } : {}) });
+    else cart.push({ pid: p.id, name: o.name || p.name, price: o.price != null ? o.price : C.priceOf(p, level), cost: (p.cost || 0) * mult, qty, unit: o.unit || p.unit, vat: p.vat || 'B', ...(mult !== 1 ? { mult } : {}), ...(p.warrantyMonths > 0 ? { warranty: p.warrantyMonths } : {}) });
     drawCart();
   };
   // Items sold by weight/length, or also as a pack (cement bag, carton): ask how much before adding.
@@ -59,17 +65,38 @@ export function render() {
       h('div', { class: 'packbox' }, h('b', {}, packBtns.length ? 'Or a loose amount' : 'How much?'), h('div', { class: 'chips' }, chipVals.map((v) => h('button', { class: 'btn sm ghost', onclick: () => { qty.value = v; money$.value = ''; calc(); } }, v + ' ' + u))), field('How many (' + u + ')', qty), field('Or customer pays this much (KSh)', money$), h('div', {}, live), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: addIt }, 'Add')))));
     setTimeout(() => qty.focus(), 80);
   }
+  let selCat = '';
+  const catBar = h('div', { class: 'chips scroll' });
+  const drawCats = () => {
+    const m = new Map(); for (const p of C.S.products) { const k = (p.category || '').trim(); if (!k) continue; const lk = k.toLowerCase(); const e = m.get(lk) || { name: k, n: 0 }; e.n++; m.set(lk, e); }
+    const cats = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 30); catBar.hidden = !cats.length;
+    catBar.replaceChildren(h('button', { class: 'chip' + (!selCat ? ' on' : ''), onclick: () => { selCat = ''; drawCats(); showResults(); } }, 'Popular'), ...cats.map((c) => h('button', { class: 'chip' + (selCat === c.name.toLowerCase() ? ' on' : ''), onclick: () => { selCat = c.name.toLowerCase(); search.value = ''; drawCats(); showResults(); } }, c.name)));
+  };
+  // A product that comes in several types (sizes, models, brands) is one tile; tapping it lists the types.
+  const famTile = (fam, members) => {
+    const prices = members.map((x) => C.priceOf(x, level)).filter((v) => v > 0); const stock = members.reduce((a, x) => a + Math.max(0, x.stock), 0);
+    return h('button', { class: 'tile' + (stock <= 0 ? ' out' : ''), onclick: () => {
+      const close = modal(fam, h('div', {}, members.map((x) => h('button', { class: 'tile wide', onclick: () => { close(); if (x.stock <= 0) outOfStock(x); else choose(x); } }, h('b', {}, x.variant || x.name), h('span', {}, money(C.priceOf(x, level))), h('small', {}, [x.brand, x.stock <= 0 ? 'Out of stock' : x.stock + ' ' + (x.unit || 'left')].filter(Boolean).join(' · '))))));
+    } }, h('b', {}, fam), h('span', {}, prices.length ? 'from ' + money(Math.min(...prices)) : ''), h('small', {}, members.length + ' types' + (stock <= 0 ? ' · out of stock' : '')));
+  };
+  const tiles = (list) => { const out = []; const seen = new Set();
+    for (const p of list) { if (p.family) { if (seen.has(p.family)) continue; const mem = list.filter((x) => x.family === p.family); if (mem.length > 1) { seen.add(p.family); out.push(famTile(p.family, mem)); continue; } } out.push(tile(p)); }
+    return out; };
   let freq = [];
   const loadFrequent = async () => { freq = await C.frequent(12); if (!search.value.trim()) showResults(); };
   const showResults = () => {
     const q = search.value.trim();
+    if (!q && selCat) {
+      const list = C.S.products.filter((p) => (p.category || '').trim().toLowerCase() === selCat).sort((a, b) => a.name.localeCompare(b.name));
+      results.replaceChildren(...(list.length ? tiles(list) : [h('div', { class: 'empty' }, 'Nothing in this category.')])); return;
+    }
     if (!q) {
-      results.replaceChildren(...(freq.length ? [h('div', { class: 'tiles-head' }, 'Sold most often'), ...freq.map((p) => tile(p))]
+      results.replaceChildren(...(freq.length ? [h('div', { class: 'tiles-head' }, 'Sold most often'), ...tiles(freq)]
         : [h('div', { class: 'empty' }, C.S.products.length ? 'Scan a barcode or type a name to find a product. The items you sell most will show up here.' : 'No products yet. Add them in Stock (+ Add product or Import CSV), or scan a barcode and add it on the spot.')]));
       return;
     }
     const list = C.findProducts(q, 24);
-    results.replaceChildren(...(list.length ? list.map((p) => tile(p)) : [h('div', { class: 'empty' }, 'Nothing found. ',
+    results.replaceChildren(...(list.length ? tiles(list) : [h('div', { class: 'empty' }, 'Nothing found. ',
       C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null)]));
   };
   function outOfStock(p) {
@@ -80,7 +107,7 @@ export function render() {
         h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
   }
   const tile = (p) => h('button', { class: 'tile' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
-    h('b', {}, p.name), h('span', {}, money(p.price)), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left') + (p.sellBy === 'weight' ? ' · by weight' : '')), (p.partNo || p.brand || p.loc) ? h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')) : null);
+    h('b', {}, p.name), h('span', {}, money(C.priceOf(p, level))), h('small', {}, p.stock <= 0 ? 'Out of stock' : p.stock + ' ' + (p.unit || 'left') + (p.sellBy === 'weight' ? ' · by weight' : '')), (p.partNo || p.brand || p.loc) ? h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')) : null);
 
   // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
   const pickFound = (p, code) => {
@@ -115,13 +142,18 @@ export function render() {
       } }, 'Add'))));
   }
 
+  // Switching the price list re-prices the lines (except ones whose price was typed by hand, and packs).
+  function setLevel(l) {
+    level = l; for (const ln of cart) { if (!ln.pid || ln.manual || (ln.mult || 1) > 1) continue; const p = C.S.byId.get(ln.pid); if (p) ln.price = C.priceOf(p, level); }
+    drawCart(); showResults();
+  }
   function drawCart() {
     const tot = C.cartTotals(cart, discount);
     cartBox.classList.toggle('filled', cart.length > 0);
     cartBox.replaceChildren(
       cart.length ? h('div', { class: 'lines' }, cart.map((l, idx) => h('div', { class: 'line' },
-        h('div', { class: 'ln-name' }, h('b', {}, l.name),
-          C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: (e) => { l.price = num(e.target.value); drawCart(); } }) : h('small', {}, money(l.price))),
+        h('div', { class: 'ln-name' }, h('b', {}, l.name), l.warranty ? inp({ class: 'serial', placeholder: 'Serial no. (' + l.warranty + ' month warranty)', value: l.serial || '', onchange: (e) => { l.serial = e.target.value.trim(); } }) : null,
+          C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: (e) => { l.price = num(e.target.value); l.manual = true; drawCart(); } }) : h('small', {}, money(l.price))),
         h('div', { class: 'qty' },
           h('button', { onclick: () => { l.qty = Math.max(0, l.qty - 1); if (!l.qty) cart.splice(idx, 1); drawCart(); } }, '−'),
           inp({ type: 'number', inputmode: 'decimal', value: l.qty, onchange: (e) => { l.qty = num(e.target.value); if (l.qty <= 0) cart.splice(idx, 1); drawCart(); } }),
@@ -134,8 +166,11 @@ export function render() {
           const v = inp({ type: 'number', inputmode: 'decimal', value: discount || '' });
           const close = modal('Discount (KSh)', h('div', {}, v, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { discount = num(v.value); close(); drawCart(); } }, 'Apply'))));
         } }, discount ? 'Discount ' + money(discount) + ' (change)' : 'Add discount'),
+        C.S.products.some((p) => p.price2 > 0) ? h('button', { class: 'link', onclick: () => setLevel(level === 'trade' ? 'retail' : 'trade') }, level === 'trade' ? 'Trade prices (tap for retail)' : 'Retail prices (tap for trade)') : null,
+        cart.length ? h('button', { class: 'link', onclick: () => saveQuoteDialog(cart, discount, level) }, 'Quote / invoice') : null,
+        h('button', { class: 'link', onclick: () => warrantyCheck() }, 'Warranty check'),
         h('button', { class: 'link', onclick: () => customItem() }, t('+ custom item')),
-        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; drawCart(); } }, t('Clear')) : null));
+        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; drawCart(); } }, t('Clear')) : null));
     bar.replaceChildren(h('div', {}, h('small', {}, cart.reduce((a, l) => a + l.qty, 0) + ' items'), h('b', { class: 'big' }, money(tot.total))),
       h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, t('Charge')));
   }
@@ -251,13 +286,14 @@ export function render() {
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
+        const { sale, low, customer: cust } = await C.makeSale({ level, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
-        cart = []; discount = 0; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
+        cart = []; discount = 0; level = 'retail'; fromQuote = null; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
+        if (fromQuote) { C.markQuote(fromQuote, sale.no); fromQuote = null; }
         C.queueReceipt(sale, bal).then(() => import('./online.js')).then((m) => m.flushReceipts()).catch(() => {});
         showReceipt(sale, bal);
       } catch (e) { toast(e.message); btn.disabled = false; }
@@ -281,8 +317,8 @@ export function render() {
 
   root.append(
     h('div', { class: 'sell-top' }, search, h('button', { class: 'btn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan'))),
-    h('div', { class: 'sell-grid' }, results, cartBox), bar);
-  showResults(); drawCart(); loadFrequent();
+    h('div', { class: 'sell-grid' }, h('div', {}, catBar, results), cartBox), bar);
+  drawCats(); showResults(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
   return root;
 }
@@ -292,7 +328,7 @@ export function receiptHtml(sale, balance) {
   return h('div', { class: 'receipt' },
     shop.logo ? h('div', { class: 'c' }, h('img', { src: shop.logo, alt: '', style: 'max-width:60%;max-height:80px' })) : null, h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null, shop.vatOn && shop.kraPin ? h('div', { class: 'c' }, 'PIN ' + shop.kraPin) : null,
     h('div', { class: 'c' }, 'Receipt ' + sale.no), h('div', { class: 'c' }, dateStr(sale.ts) + ' ' + timeStr(sale.ts)), h('hr'),
-    sale.items.map((i) => h('div', { class: 'rl' }, h('span', {}, i.name + (i.qty !== 1 ? ' x' + i.qty : '')), h('span', {}, money(i.qty * i.price)))),
+    sale.items.map((i) => [h('div', { class: 'rl' }, h('span', {}, i.name + (i.qty !== 1 ? ' x' + i.qty : '')), h('span', {}, money(i.qty * i.price))), (i.serial || i.warrantyUntil) ? h('small', {}, [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ')) : null]),
     h('hr'),
     sale.discount ? h('div', { class: 'rl' }, h('span', {}, 'Discount'), h('span', {}, '-' + money(sale.discount))) : null,
     h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL'), h('span', {}, money(sale.total))),

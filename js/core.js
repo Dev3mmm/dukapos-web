@@ -111,6 +111,21 @@ export async function saveShop(patch) {
   if (shared) { const rec = { id: 'shop' }; for (const k of CFG_KEYS) rec[k] = state.shop[k]; await db.put('config', rec); }
   dispatchEvent(new Event('shopchanged'));
 }
+// Backup: a small file (no photos) in the phone's Downloads once a day when the owner opens the app. The cloud plan keeps a copy of everything anyway.
+export async function backupNow(withPhotos = false, manual = false) {
+  const data = await db.exportAll(); if (!withPhotos) delete data.photos;
+  const name = 'dukapos-backup-' + new Date().toISOString().slice(0, 10) + (withPhotos ? '-with-photos' : '') + '.json';
+  const B = window.AndroidBridge; let ok = true;
+  if (B && B.saveFile) ok = !!B.saveFile(name, JSON.stringify(data), 'application/json');
+  else if (manual) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })); a.download = name; document.body.append(a); a.click(); a.remove(); } else return false;
+  if (ok) await db.setSetting('lastBackup', Date.now());
+  return ok;
+}
+export async function autoBackup() {
+  if (state.role !== 'owner' || !(window.AndroidBridge && window.AndroidBridge.saveFile)) return;
+  const last = await db.getSetting('lastBackup', 0); if (Date.now() - last < 864e5) return;
+  try { await backupNow(false, false); } catch { /* try tomorrow */ }
+}
 export async function loadStaff() { state.staff = (await db.all('staff')).filter((x) => !x.deleted).sort((a, b) => a.name.localeCompare(b.name)); }
 export async function saveStaff(m) {
   m.name = String(m.name || '').trim(); m.pin = String(m.pin || '').trim();
@@ -164,6 +179,7 @@ export async function saveProduct(p) {
   p.vat = p.vat || 'B';
   p.supplierId = p.supplierId || '';
   for (const k of ['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref', 'family', 'variant']) p[k] = String(p[k] || '').trim();
+  p.price2 = p.price2 === '' || p.price2 == null ? 0 : num(p.price2); p.warrantyMonths = p.warrantyMonths === '' || p.warrantyMonths == null ? 0 : num(p.warrantyMonths);
   p.category = String(p.category || '').trim(); if (p.category) { const same = state.products.find((x) => x.id !== p.id && (x.category || '').trim().toLowerCase() === p.category.toLowerCase()); if (same) p.category = same.category.trim(); }
   p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
@@ -173,7 +189,8 @@ export async function saveProduct(p) {
     const dup = state.products.find((x) => x.id !== p.id && codesOf(x).includes(c));
     if (dup) throw new Error('Barcode ' + c + ' already used by ' + dup.name);
   }
-  const isNew = !p.id;
+  const isNew = !p.id; const before = isNew ? null : state.byId.get(p.id);
+  if (before && before !== p) { const ch = []; if (num(before.price) !== p.price) ch.push('price ' + before.price + ' to ' + p.price); if (num(before.cost) !== p.cost) ch.push('cost ' + before.cost + ' to ' + p.cost); if ((before.price2 || 0) !== p.price2) ch.push('trade price ' + (before.price2 || 0) + ' to ' + p.price2); if (before.name !== p.name) ch.push('name was ' + before.name); if (ch.length) audit('edit', p.name + ': ' + ch.join(', ')); }
   // Form helpers such as __photo (a whole picture) must never be stored on the product: it made the record too big to sync, so the product never reached the other phones.
   const tmp = {}; for (const k of Object.keys(p)) if (k.startsWith('__')) { tmp[k] = p[k]; delete p[k]; }
   await db.put('products', p); Object.assign(p, tmp);
@@ -185,16 +202,29 @@ export async function saveProduct(p) {
   await loadProducts();
   return p;
 }
+// Activity log: who changed a price, cost or name, deleted or restored a product, or wrote stock off. Shown to the owner in More > Activity log.
+export async function audit(kind, text) { try { await db.put('audit', { ts: Date.now(), by: myName(), kind, text }); } catch { /* never block the real work */ } }
+// ---------- quotations / invoices ----------
+export async function saveQuote(q) {
+  if (!q.items || !q.items.length) throw new Error('Nothing in the cart');
+  const seq = (await db.getSetting('qseq', 0)) + 1; await db.setSetting('qseq', seq); const d = new Date();
+  const sub = q.items.reduce((a, i) => a + i.qty * i.price, 0);
+  const rec = { ...q, no: 'Q' + state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(seq).padStart(3, '0'), ts: Date.now(), total: Math.max(0, sub - (q.discount || 0)), status: 'open', by: myName() };
+  await db.put('quotes', rec); await audit('quote', (rec.kind || 'Quotation') + ' ' + rec.no + ' for ' + (rec.name || 'customer') + ' ' + ksh(rec.total)); return rec;
+}
+export async function quotesList() { return (await db.all('quotes')).filter((q) => !q.deleted).sort((a, b) => b.ts - a.ts); }
+export async function markQuote(id, saleNo) { const q = await db.get('quotes', id); if (!q) return; q.status = 'sold'; q.saleNo = saleNo; await db.put('quotes', q); }
+export async function deleteQuote(id) { const q = await db.get('quotes', id); if (!q) return; q.deleted = true; await db.put('quotes', q); }
 export async function deleteProduct(id) {
   const p = state.byId.get(id); if (!p) return;
-  p.deleted = true; p.deletedAt = Date.now(); p.deletedBy = myName(); await db.put('products', p); await loadProducts();
+  p.deleted = true; p.deletedAt = Date.now(); p.deletedBy = myName(); await db.put('products', p); await loadProducts(); audit('delete', 'Deleted ' + p.name);
 }
 // Recycle bin: a deleted product is only hidden. Its sales, stock moves and photo stay, and it can come back with everything.
 export async function deletedProducts() { return (await db.all('products')).filter((p) => p.deleted && !p.purged).sort((a, b) => (b.deletedAt || b.updatedAt || 0) - (a.deletedAt || a.updatedAt || 0)); }
 export async function restoreProduct(id) {
   const p = await db.get('products', id); if (!p) return;
   for (const c of codesOf(p)) { const dup = state.products.find((x) => x.id !== id && codesOf(x).includes(c)); if (dup) throw new Error('Barcode ' + c + ' is now used by ' + dup.name + '. Change it there first, or restore after that.'); }
-  p.deleted = false; delete p.deletedAt; await db.put('products', p); await loadProducts();
+  p.deleted = false; delete p.deletedAt; await db.put('products', p); await loadProducts(); audit('restore', 'Restored ' + p.name);
 }
 export async function purgeProduct(id) { const p = await db.get('products', id); if (!p) return; p.purged = true; await db.put('products', p); }
 // Exact barcode -> product; digits-only query of 3+ -> every barcode ending in it; else name words.
@@ -203,12 +233,21 @@ const partHay = (p) => [p.name, p.category, p.partNo, p.oeNo, p.brand, p.fits, p
 // A product can carry more codes than its main barcode: the same item from the same maker often arrives with different bar codes (new pack, new batch, other country).
 // Sizes of one product (carb cleaner 200ml / 250ml / 450ml) share a family name; each size is its own product record.
 export const membersOf = (fam) => state.products.filter((p) => p.family === fam).sort((a, b) => String(a.variant).localeCompare(String(b.variant), undefined, { numeric: true }));
+// Two price lists: retail (price) and trade (price2, for garages and mechanics). A product without a trade price sells at retail.
+export const priceOf = (p, level = 'retail') => (level === 'trade' && p.price2 > 0 ? p.price2 : p.price);
 export const codesOf = (p) => [p.barcode, ...(p.codes || [])].filter(Boolean);
 export async function addBarcode(p, code) {
   code = String(code || '').trim(); if (!code || codesOf(p).includes(code)) return p;
   const dup = state.products.find((x) => x.id !== p.id && codesOf(x).includes(code)); if (dup) throw new Error('Barcode already used by ' + dup.name);
   if (!p.barcode) p.barcode = code; else p.codes = [...(p.codes || []), code];
   return saveProduct(p);
+}
+// "2008-2013", "2008-13", "2010+" inside the Fits text: does the car year fall in a range?
+export function yearFits(fits, y) {
+  const s = String(fits || ''); let hit = false;
+  for (const m of s.matchAll(/(\d{4})\s*(?:-|–|to)\s*(\d{2,4})/gi)) { const lo = +m[1]; let hi = +m[2]; if (hi < 100) hi += Math.floor(lo / 100) * 100; if (y >= lo && y <= hi) hit = true; }
+  for (const m of s.matchAll(/(\d{4})\s*\+/g)) if (y >= +m[1]) hit = true;
+  return hit;
 }
 export function findProducts(q, limit = 30) {
   q = String(q || '').trim().toLowerCase();
@@ -219,7 +258,7 @@ export function findProducts(q, limit = 30) {
   if (/^\d{3,}$/.test(q)) out = state.products.filter((p) => codesOf(p).some((c) => c.endsWith(q)));
   if (!out.length) {
     const words = q.split(/\s+/);
-    out = state.products.filter((p) => { const hay = partHay(p); return words.every((w) => hay.includes(w) || codesOf(p).some((c) => c.includes(w))); });
+    out = state.products.filter((p) => { const hay = partHay(p); return words.every((w) => hay.includes(w) || codesOf(p).some((c) => c.includes(w)) || (/^(19|20)\d\d$/.test(w) && yearFits(p.fits, +w))); });
     // part numbers are often typed without dashes or spaces
     if (!out.length) { const k = q.replace(/[\s\-./]/g, ''); if (k.length >= 3) out = state.products.filter((p) => partHay(p).replace(/[\s\-./]/g, '').includes(k)); }
   }
@@ -311,6 +350,7 @@ export async function writeOff(pid, qty, reason, batchId = '') {
   p.stock = Math.round((p.stock - qty) * 1000) / 1000;
   await db.put('products', p);
   await db.put('stockMoves', { pid, ts: Date.now(), qty: -qty, type: 'loss', reason, cost: p.cost, by: myName() });
+  audit('writeoff', 'Wrote off ' + qty + ' ' + (p.unit || 'pcs') + ' of ' + p.name + ' (' + reason + ')');
   await loadProducts();
 }
 export async function receiveStock(pid, qty, cost, note = '', batch = null) {
@@ -388,7 +428,7 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {} }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail' }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
@@ -401,7 +441,8 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
   const no = state.shop.device + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(seq).padStart(4, '0');
   const sale = {
     no, rid: newRid(), ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
-    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}) })),
+    items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}), ...(i.serial ? { serial: String(i.serial).trim() } : {}), ...(i.warranty > 0 ? { warrantyUntil: Date.now() + Math.round(i.warranty * 30.4375 * 864e5) } : {}) })),
+    ...(level === 'trade' ? { level } : {}),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
     ...(Object.keys(payTo).length ? { payTo } : {}),
     ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),
@@ -564,7 +605,7 @@ export function receiptData(sale, balance = 0) {
   if (sale.pay.credit) pays.push(['Credit', m(sale.pay.credit)]);
   const vat = sh.vatOn ? Object.entries(vatBreakdown(sale)).filter(([, x]) => x.rate > 0).map(([k, x]) => ['VAT ' + VAT_NAMES[k] + ' incl', m(x.vat)]) : [];
   return { shop: sh.name, phone: sh.phone, pin: sh.vatOn ? sh.kraPin : '', no: sale.no, when: dateStr(sale.ts) + ' ' + timeStr(sale.ts),
-    items: sale.items.map((i) => ({ name: i.name, qty: i.qty, price: m(i.price), total: m(i.qty * i.price) })),
+    items: sale.items.map((i) => ({ name: i.name, qty: i.qty, price: m(i.price), total: m(i.qty * i.price), extra: [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ') })),
     discount: sale.discount ? m(sale.discount) : '', total: m(sale.total), pays, vat, balance: balance > 0 ? m(balance) : '', footer: sh.footer, rid: sale.rid || '', link: receiptUrl(sale), visit: visitLine() };
 }
 
@@ -575,7 +616,7 @@ export async function queueSms(phone, text, type, meta = {}) {
 }
 export function receiptText(sale, balance) {
   const lines = [state.shop.name + ' receipt ' + sale.no];
-  lines.push(sale.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name + ' ' + (i.qty * i.price)).join(', '));
+  lines.push(sale.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name + ' ' + (i.qty * i.price) + (i.warrantyUntil ? ' (warranty to ' + dateStr(i.warrantyUntil) + (i.serial ? ', serial ' + i.serial : '') + ')' : '')).join(', '));
   if (sale.discount) lines.push('Discount ' + sale.discount);
   lines.push('Total ' + ksh(sale.total));
   const modes = [];
@@ -781,13 +822,14 @@ export async function debtorForMpesa(m) {
 }
 
 // ---------- roles ----------
-export const can = (what) => state.role === 'owner' || ['sell', 'scan', 'customers', 'receive'].includes(what);
+// owner = everything; cashier sells; loader (helper who fills the catalogue) adds products, photos and stock but sees no costs, sales, money or settings.
+export const can = (what) => state.role === 'owner' || (state.role === 'loader' ? ['scan', 'receive', 'edit'].includes(what) : ['sell', 'scan', 'customers', 'receive'].includes(what));
 export function login(pin) {
   const { ownerPin, cashierPin } = state.shop; state.user = null;
   if (!ownerPin && !cashierPin && !state.staff.length) { state.role = 'owner'; return 'owner'; }
   if (ownerPin && pin === ownerPin) { state.role = 'owner'; return 'owner'; }
   const m = state.staff.find((x) => x.pin === pin);
-  if (m) { state.role = m.role === 'manager' ? 'owner' : 'cashier'; state.user = { id: m.id, name: m.name }; return state.role; }
+  if (m) { state.role = m.role === 'manager' ? 'owner' : m.role === 'loader' ? 'loader' : 'cashier'; state.user = { id: m.id, name: m.name }; return state.role; }
   if (cashierPin && pin === cashierPin) { state.role = 'cashier'; return 'cashier'; }
   return null;
 }

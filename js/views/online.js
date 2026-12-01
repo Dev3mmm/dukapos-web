@@ -31,7 +31,7 @@ export const buzzTotals = (st) => (st && st.products ? st.products.reduce((a, p)
 
 export async function publishShop() {
   const s = C.S.shop; const o = (await db.getSetting('onlineCfg', {})) || {};
-  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '', featured: p.featured === true }));
+  const items = C.S.products.filter((p) => p.online !== false && p.stock > 0 && p.price > 0).map((p) => ({ id: p.id, name: p.name, price: p.price, unit: p.unit || '', qty: p.stock, category: p.category || '', weight: p.sellBy === 'weight', desc: p.desc || '', featured: p.featured === true, family: p.family || '', variant: [p.variant, p.brand].filter(Boolean).join(' ') }));
   const r = await call('/shop/publish', { name: s.name, phone: s.phone, pay: C.payInfoText() ? 'Pay to ' + C.payInfoText() + ' or cash on delivery' : '', logo: s.logo || '', open: o.open !== false, delivery: o.delivery || '', note: o.note || '', whatsapp: o.whatsapp || '', items });
   await db.setSetting('onlineUrl', r.url); await setSite(r.url);
   // photos: only the ones that changed since the last publish, one small request each

@@ -23,7 +23,7 @@ export function render(start) {
     ['outbox', t('SMS outbox'), outboxPanel],
   ];
   if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel], ['online', t('Online shop'), onlinePanel]);
-  if (C.can('settings')) panels.push(['settings', t('Settings'), settingsPanel]);
+  if (C.can('settings')) panels.push(['log', 'Activity log', logPanel], ['settings', t('Settings'), settingsPanel]);
   return subtabs(panels, start);
 }
 
@@ -125,6 +125,14 @@ function logoBox() {
   draw(); return box;
 }
 
+async function logPanel() {
+  const q = inp({ class: 'search', placeholder: 'Search the log (name, person, price...)' }); const list = h('div', {});
+  const all = (await db.all('audit')).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  const draw = () => { const w = q.value.trim().toLowerCase(); const rows = all.filter((e) => !w || (e.text + ' ' + e.by + ' ' + e.kind).toLowerCase().includes(w)).slice(0, 150);
+    list.replaceChildren(...(rows.length ? rows.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.text), h('small', {}, (e.by || '?') + ' · ' + dateStr(e.ts) + ' ' + timeStr(e.ts))), h('div', { class: 'pnum' }, h('small', {}, e.kind)))) : [h('div', { class: 'empty' }, 'Nothing logged yet. Price changes, deletes, write-offs and quotes appear here.')])); };
+  q.addEventListener('input', draw); draw(); return h('div', {}, q, list);
+}
+
 async function settingsPanel() {
   const s = C.S.shop;
   const prevLang = s.lang || 'en';
@@ -134,6 +142,7 @@ async function settingsPanel() {
     kra: inp({ value: s.kraPin, placeholder: 'e.g. P051234567Z' }), vat: inp({ type: 'checkbox', checked: !!s.vatOn }), lang: sel([['en', 'English'], ['sw', 'Kiswahili']], s.lang || 'en') };
   const restore = () => { const i = h('input', { type: 'file', accept: '.json', onchange: async () => { try { if (!(await confirmBox('Replace ALL data on this device with the backup?', 'Restore'))) return; await db.importAll(JSON.parse(await i.files[0].text())); await C.boot(); toast('Restored'); location.reload(); } catch (e) { toast(e.message); } } }); i.click(); };
   const connected = !!(window.AndroidBridge);
+  const lb = await db.getSetting('lastBackup', 0); const backupAgo = lb ? 'Last backup: ' + dateStr(lb) + ' ' + timeStr(lb) + '.' : 'No backup made on this phone yet.';
   return h('div', {},
     h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), logoBox(), themeBox(), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
       h('h4', {}, 'Product catalogue'), h('label', { class: 'chk' }, f.share, h('span', {}, 'Share my product names and barcodes with other DukaPOS shops, and use theirs. Never prices, stock or customers.')),
@@ -146,8 +155,8 @@ async function settingsPanel() {
     hubCard(),
     smsPhoneCard(),
     stkCard(),
-    h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you.'),
-      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => download('dukapos-backup-' + isoDate(Date.now()) + '.json', JSON.stringify(await db.exportAll())) }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),
+    h('div', { class: 'card' }, h('h4', {}, t('Backup')), h('p', {}, 'Download a backup file often. Cloud sync (paid add-on) does this for you. This phone also saves a small backup (no photos) in Downloads once a day by itself. ', h('b', {}, backupAgo)),
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => { await C.backupNow(true, true); toast('Backup saved'); } }, t('Download backup')), h('button', { class: 'btn ghost', onclick: restore }, t('Restore from backup')))),
     h('div', { class: 'card' }, h('h4', {}, 'This device'), h('p', {}, connected ? 'Android app connected: texts go out from this phone and M-Pesa messages are read automatically.' : 'Running in the browser. Install the Android app for automatic SMS and M-Pesa reading.'),
       connected ? simBox() : null, h('small', {}, 'Device code ' + s.device + (connected && AndroidBridge.version ? ' · app ' + AndroidBridge.version() : '')),
       connected ? h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: async (e) => { e.target.disabled = true; const u = await checkUpdate(); e.target.disabled = false; if (!u) return toast('Could not check. Are you online?', 3500); if (!u.newer) return toast('You have the latest version (' + u.current + ')', 3500); if (await confirmBox('Version ' + u.latest + ' is ready' + (u.notes ? ': ' + u.notes : '') + '. Download it now? Open the file when it finishes to install. Your shop data stays.')) downloadUpdate(u.url); } }, 'Check for updates')) : null));

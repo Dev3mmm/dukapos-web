@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import * as C from './core.js';
 
-export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq', 'photos'];
+export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq', 'photos', 'quotes', 'audit'];
 // When the till is opened from the shop's own address (https://their-domain/app/) the cloud is that same address.
 const CLOUD = 'https://dukapos-sync.mtandaokonnect.workers.dev';
 // The Android app also serves the till under /app/ from its own fake address (appassets.androidplatform.net): that is NOT the cloud.
@@ -104,11 +104,14 @@ async function flushCatalog() {
   } catch { /* next time */ }
 }
 
+// Records the server or hub would refuse (too big) are listed here so the owner is told, instead of the item silently never arriving.
+export const skippedList = [];
 async function dirtyChanges(kind, limit = 300) {
-  const out = []; let bytes = 0;
+  const out = []; let bytes = 0; skippedList.length = 0;
   for (const s of SYNC_STORES) {
     for (const r of await db.all(s)) {
       if (r._dirty && !(r._sent && r._sent[kind] === r.updatedAt)) {
+        if (JSON.stringify(r).length > (s === 'photos' ? 150000 : 20000)) { skippedList.push({ store: s, id: r.id, name: r.name || r.no || r.id }); continue; }
         out.push({ store: s, id: r.id, updatedAt: r.updatedAt, data: r }); bytes += s === 'photos' ? (r.data || '').length + 200 : 600;
         if (out.length >= limit || bytes > 450000) { out.more = true; return out; } // a photo is about 20-40 KB, so one round carries only a few
       }

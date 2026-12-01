@@ -4,10 +4,12 @@ import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox } from '../ui.js';
 import { supplierForm } from './suppliers.js';
+import { quotesPanel } from './quotes.js';
 
 export function render(start) {
   return subtabs([
     ['credit', t('Credit book'), creditPanel],
+    ['quotes', t('Quotes'), quotesPanel],
     ['owe', t('You owe'), owePanel],
     ['customers', t('Customers'), customersPanel],
     ['waitlist', t('Waitlist'), waitPanel],

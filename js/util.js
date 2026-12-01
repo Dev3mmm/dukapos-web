@@ -89,6 +89,12 @@ export function download(name, text, type = 'application/json') {
 }
 
 // Prints the #print-area receipt: Android print dialog inside the app, browser print on a PC.
+// Print or save as PDF any HTML page (quotations, invoices, barcode labels). The Android app uses the phone's print / PDF service.
+export function printDocument(html) {
+  if (window.AndroidBridge && AndroidBridge.printHtml) { AndroidBridge.printHtml('<html><head><meta name="viewport" content="width=device-width"></head><body style="margin:12px">' + html + '</body></html>'); return; }
+  const w = window.open('', '_blank'); if (!w) return;
+  w.document.write('<html><head><title>Print</title></head><body style="margin:12px">' + html + '</body></html>'); w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+}
 export function printReceipt() {
   const el = document.getElementById('print-area');
   if (window.AndroidBridge && AndroidBridge.printHtml && el) {

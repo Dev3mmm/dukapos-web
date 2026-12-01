@@ -28,14 +28,14 @@ export async function teamPanel() {
   for (const m of rows) {
     const ss = (await db.range('sales', 'ts', today, now - 1)).filter((s) => !s.voided && (s.cashierId === m.id || (m.owner && s.cashier === 'Owner')));
     const tot = ss.reduce((a, s) => a + s.total, 0);
-    cells.push(h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, m.name), h('small', {}, m.owner ? 'Sees everything' : (m.role === 'manager' ? 'Manager' : 'Seller') + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · PIN ' + m.pin)),
+    cells.push(h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, m.name), h('small', {}, m.owner ? 'Sees everything' : (m.role === 'manager' ? 'Manager' : m.role === 'loader' ? 'Loader' : 'Seller') + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · PIN ' + m.pin)),
       h('div', { class: 'pnum' }, h('b', {}, money(tot)), h('small', {}, ss.length + ' sales today')),
       h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => showSellerSales(m.name, m.id, today, now, 'today') }, 'Sales'),
         m.owner ? null : h('button', { class: 'btn sm ghost', onclick: () => edit(m) }, 'Edit'),
         m.owner ? null : h('button', { class: 'btn sm ghost', onclick: () => { C.S.mailTo = m.id; box.parentNode.parentNode.querySelector('[data-k="messages"]').click(); } }, 'Message'))));
   }
   function edit(m) {
-    const f = { name: inp({ value: m ? m.name : '', placeholder: 'e.g. Wanjiku' }), pin: inp({ value: m ? m.pin : '', inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }), phone: inp({ type: 'tel', inputmode: 'tel', value: m && m.phone ? showPhone(m.phone) : '', placeholder: '07xx xxx xxx' }), role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['manager', 'Manager: also sees money, costs and settings']], m && m.role ? m.role : 'cashier') };
+    const f = { name: inp({ value: m ? m.name : '', placeholder: 'e.g. Wanjiku' }), pin: inp({ value: m ? m.pin : '', inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }), phone: inp({ type: 'tel', inputmode: 'tel', value: m && m.phone ? showPhone(m.phone) : '', placeholder: '07xx xxx xxx' }), role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['loader', 'Loader: adds products, photos and stock only (sees no costs, sales or settings)'], ['manager', 'Manager: also sees money, costs and settings']], m && m.role ? m.role : 'cashier') };
     const close = modal(m ? 'Edit seller' : 'Add a seller', h('div', {}, field('Name', f.name), field('Phone number', f.phone), field('Role', f.role), field('Password / PIN (they sign in with it)', f.pin, 'Every sale they make carries their name. Give each seller their own PIN.'),
       h('div', { class: 'row end' }, m ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Remove ' + m.name + '? Their past sales stay in the reports.')) { await C.deleteStaff(m.id); close(); refresh(); } } }, 'Remove') : null,
         h('button', { class: 'btn', onclick: async () => { try { await C.saveStaff({ ...(m || {}), name: f.name.value, pin: f.pin.value, phone: f.phone.value, role: f.role.value }); close(); refresh(); } catch (e) { toast(e.message, 3500); } } }, 'Save'))));
@@ -87,7 +87,7 @@ export function smsPhoneCard() {
 // Owner fills in the seller's name, phone, role and password; the seller gets one WhatsApp message with a link that joins the hub for them.
 function invite(info) {
   const f = { name: inp({ placeholder: 'e.g. Wanjiku' }), phone: inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }), pin: inp({ inputmode: 'numeric', maxlength: 8, placeholder: '4 to 8 digits' }),
-    role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['manager', 'Manager: also sees money, costs and settings']], 'cashier') };
+    role: sel([['cashier', 'Seller: sells, scans, receives stock, takes credit payments'], ['loader', 'Loader: adds products, photos and stock only (sees no costs, sales or settings)'], ['manager', 'Manager: also sees money, costs and settings']], 'cashier') };
   const ip = (info.ips && info.ips[0]) || ''; const key = info.key;
   const close = modal('Invite a seller', h('div', {}, field('Name', f.name), field('Phone number (WhatsApp)', f.phone), field('Role', f.role), field('Password / PIN they will sign in with', f.pin, 'Choose it for them, 4 to 8 digits. It goes in the message, so send it only to them.'),
     !ip ? h('p', { class: 'bad' }, 'Turn on this phone\'s hotspot or wifi first, so the link has an address.') : null,
@@ -97,7 +97,7 @@ function invite(info) {
         const ph = normPhone(f.phone.value); if (!ph) throw new Error('Phone number looks wrong');
         await C.saveStaff({ name: f.name.value, pin: f.pin.value, phone: ph, role: f.role.value });
         const addr = ip + ':' + info.port; const link = 'http://' + addr + '/#join=' + key;
-        const msg = 'Hello ' + f.name.value.trim().split(' ')[0] + ', you are invited to sell for ' + C.S.shop.name + ' on DukaPOS (' + (f.role.value === 'manager' ? 'Manager' : 'Seller') + ').\n\n1. Connect your phone to the shop wifi or hotspot.\n2. Open this link: ' + link + '\n3. Sign in with your PIN: ' + f.pin.value + '\n\nUsing the DukaPOS app? Go to More > Settings > Shop hub > Join, address ' + addr + ' and key ' + key + '.\nKeep this message private.';
+        const msg = 'Hello ' + f.name.value.trim().split(' ')[0] + ', you are invited to sell for ' + C.S.shop.name + ' on DukaPOS (' + (f.role.value === 'manager' ? 'Manager' : f.role.value === 'loader' ? 'Loader' : 'Seller') + ').\n\n1. Connect your phone to the shop wifi or hotspot.\n2. Open this link: ' + link + '\n3. Sign in with your PIN: ' + f.pin.value + '\n\nUsing the DukaPOS app? Go to More > Settings > Shop hub > Join, address ' + addr + ' and key ' + key + '.\nKeep this message private.';
         close(); openLink('https://wa.me/' + ph + '?text=' + encodeURIComponent(msg)); toast('Seller added. WhatsApp opened with the invite.', 4500);
       } catch (e) { toast(e.message, 4000); }
     } }, 'Save and send on WhatsApp'))));

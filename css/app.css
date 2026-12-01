@@ -50,6 +50,7 @@ main{overflow:auto;padding:.7em;-webkit-overflow-scrolling:touch}
 .sell{display:flex;flex-direction:column;gap:.6em;min-height:100%}
 .sell-top{display:flex;gap:.5em}.search{flex:1;font-size:1.05em}
 .sell-grid{display:grid;grid-template-columns:1fr;gap:.6em;flex:1;align-content:start}
+.tile.wide{width:100%;margin-bottom:.4em}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:.5em;align-content:start}
 .tile{display:flex;flex-direction:column;gap:2px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.55em;cursor:pointer;min-height:76px}
 .tile b{font-size:.92em;line-height:1.2}.tile span{color:var(--g);font-weight:600}.tile.low{border-color:var(--amb)}.tile.out{opacity:.6;border-style:dashed}

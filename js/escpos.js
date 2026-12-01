@@ -29,7 +29,7 @@ export function receiptBytes(rc, width = 32) {
   if (rc.phone) text('Tel ' + rc.phone); if (rc.pin) text('PIN ' + rc.pin);
   text('Receipt ' + rc.no); text(rc.when);
   raw(0x1b, 0x61, 0); text('-'.repeat(width));
-  for (const i of rc.items) { wrap(i.name, width).forEach((w, k, a) => (k === a.length - 1 ? line(w, i.qty + ' x ' + i.price + ' = ' + i.total) : text(w))); }
+  for (const i of rc.items) { wrap(i.name, width).forEach((w, k, a) => (k === a.length - 1 ? line(w, i.qty + ' x ' + i.price + ' = ' + i.total) : text(w))); if (i.extra) wrap(i.extra, width).forEach(text); }
   text('-'.repeat(width));
   if (rc.discount) line('Discount', '-' + rc.discount);
   raw(0x1b, 0x45, 1); line('TOTAL', rc.total); raw(0x1b, 0x45, 0);
