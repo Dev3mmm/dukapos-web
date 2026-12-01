@@ -21,7 +21,7 @@ export function render() {
   const search = inp({ class: 'search', placeholder: 'Search products', value: q, oninput: (e) => { q = e.target.value; page = 0; draw(); } });
   // Filters. Counts for the "needs fixing" ones help the owner finish setting up the catalogue.
   let withPhoto = new Set();
-  const loadPhotos = async () => { try { withPhoto = new Set((await db.all('photos')).map((r) => r.id)); } catch { withPhoto = new Set(); } draw(); };
+  const loadPhotos = async () => { try { withPhoto = new Set((await db.all('photos')).filter((r) => r.data).map((r) => r.id)); } catch { withPhoto = new Set(); } draw(); };
   const FILTERS = [['all', t('All'), () => true], ['low', 'Almost finished', (p) => p.stock > 0 && p.stock <= p.minStock], ['out', t('Out'), (p) => p.stock <= 0],
     ['exp', 'Expiring', (p) => expIds().has(p.id)], ['noprice', 'No price', (p) => !(p.price > 0)], ['nocost', 'No cost', (p) => !(p.cost > 0)], ['nophoto', 'No photo', (p) => !withPhoto.has(p.id)], ['nocat', 'No category', (p) => !p.category]];
   const expIds = () => new Set(expiring(60).map((x) => x.p.id));
@@ -142,7 +142,11 @@ export function render() {
     const e = C.expiryOf(p); const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many', value: e && e.expired ? ((p.batches || []).filter((b) => b.expiry < Date.now()).reduce((a, b) => a + b.qty, 0) || '') : '' });
     const why = sel(REASONS, e && e.expired ? 'expired' : 'damaged');
     const close = modal('Write off ' + p.name, h('div', {}, h('p', {}, 'Takes it out of stock and records the loss at cost in the Money reports.'), field('How many (' + (p.unit || 'pcs') + ')', qty), field('Why', why),
-      h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => { try { await C.writeOff(p.id, qty.value, why.value); close(); toast('Written off'); draw(); } catch (er) { toast(er.message); } } }, 'Write off'))));
+      h('div', { class: 'row end' }, h('button', { class: 'btn danger', onclick: async () => {
+        const n = num(qty.value); if (!(n > 0)) return toast('Type how many');
+        const why2 = why.options[why.selectedIndex].text; const loss = C.can('cost') && p.cost > 0 ? ' About ' + money(n * p.cost) + ' is recorded as a loss.' : '';
+        if (!(await confirmBox('Write off ' + n + ' ' + (p.unit || 'pcs') + ' of ' + p.name + ' (' + why2 + ')? Stock goes down from ' + p.stock + ' to ' + Math.max(0, Math.round((p.stock - n) * 1000) / 1000) + '.' + loss + ' This changes your reports and is not for selling. Continue?', 'Yes, write off'))) return;
+        try { await C.writeOff(p.id, qty.value, why.value); close(); toast('Written off'); draw(); } catch (er) { toast(er.message); } } }, 'Write off'))));
   }
   function edit(p0) {
     const p = { ...(p0 || { unit: 'pcs', stock: '', minStock: '' }) };
@@ -211,7 +215,7 @@ export function render() {
         Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
-        let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.del('photos', p.id); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); loadPhotos(); toast('Saved');
+        let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.put('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.put('photos', { id: p.id, data: '', deleted: true }); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); loadPhotos(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
@@ -226,7 +230,7 @@ export function render() {
       field('Supplier', f.supplier), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { f.supplier.append(h('option', { value: sv.id }, sv.name)); f.supplier.value = sv.id; }) }, '+ New supplier')), field('Order this many when low', f.reorder, 'Used when you text the supplier'),
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
       h('div', { class: 'row end' },
-        p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '?')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
+        p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '? It goes to the Recycle bin (Stock, three dots menu) and you can bring it back with its sales history.', 'Delete')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
         p.id && p.stock > 0 ? h('button', { class: 'btn ghost', onclick: () => { close(); writeOff(p); } }, 'Write off') : null,
         p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); openVariants(p.family ? { family: p.family } : p, draw); } }, 'Other types / sizes...') : null,
         p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); edit({ ...p, id: undefined, barcode: '', codes: [], name: p.name + ' (variant)', stock: '' }); } }, 'Copy as separate product') : null,
@@ -276,6 +280,19 @@ export function render() {
     download('products.csv', rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   }
 
+  // Deleted products wait here: restore one with a tap, or remove it for good from this list.
+  async function recycleBin() {
+    const body = h('div', {}); let close;
+    const drawBin = async () => {
+      const list = await C.deletedProducts();
+      body.replaceChildren(h('p', {}, h('small', {}, 'Deleted products are kept here with their sales history, stock moves and photo. Restore brings one back as it was.')),
+        ...(list.length ? list.map((p) => h('div', { class: 'srow' }, h('div', { class: 'sinfo' }, h('b', {}, p.name), h('small', {}, [p.category, 'deleted ' + new Date(p.deletedAt || p.updatedAt || Date.now()).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' }) + (p.deletedBy ? ' by ' + p.deletedBy : '')].filter(Boolean).join(' · '))),
+          h('div', { class: 'sright' }, h('b', {}, money(p.price)), h('span', { class: 'qty' }, p.stock + ' ' + (p.unit || 'pcs'))),
+          h('div', { class: 'sacts' }, h('button', { class: 'btn sm', onclick: async () => { try { await C.restoreProduct(p.id); toast(p.name + ' is back'); drawBin(); loadPhotos(); } catch (e) { toast(e.message, 5000); } } }, 'Restore'),
+            h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Remove ' + p.name + ' for good? It will no longer appear here. Past sales stay in the reports.', 'Remove for good')) { await C.purgeProduct(p.id); drawBin(); } } }, '\u2715')))) : [h('div', { class: 'empty' }, 'The recycle bin is empty.')]));
+    };
+    close = modal('Recycle bin', body, { wide: true }); drawBin();
+  }
   // Everything that is not a daily action lives in one menu, so the list starts high on a small screen.
   function menu() {
     const items = [];
@@ -283,6 +300,7 @@ export function render() {
     if (C.can('edit')) items.push(['Add a product with types or sizes (brands, models)', () => openVariants(null, draw)]);
     items.push(['Scan to receive stock', scanReceive], ['Reorder low stock' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : ''), () => openReorder()], ['Suppliers', () => openSuppliers(() => draw())]);
     if (C.can('edit')) items.push(['Stock take (count the shelves)', stockTake], ['Set one category for the ' + rowsNow().length + ' products now showing', () => bulkCategory(rowsNow())], ['Import from CSV', importCsv]);
+    if (C.can('edit')) items.push(['Recycle bin (deleted products)', recycleBin]);
     items.push(['Export to CSV', exportCsv]);
     const close = modal('Stock', h('div', { class: 'menu' }, items.map(([label, fn]) => h('button', { class: 'btn ghost', onclick: go(fn) }, label))));
   }

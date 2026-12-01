@@ -185,8 +185,16 @@ export async function saveProduct(p) {
 }
 export async function deleteProduct(id) {
   const p = state.byId.get(id); if (!p) return;
-  p.deleted = true; await db.put('products', p); await loadProducts();
+  p.deleted = true; p.deletedAt = Date.now(); p.deletedBy = myName(); await db.put('products', p); await loadProducts();
 }
+// Recycle bin: a deleted product is only hidden. Its sales, stock moves and photo stay, and it can come back with everything.
+export async function deletedProducts() { return (await db.all('products')).filter((p) => p.deleted && !p.purged).sort((a, b) => (b.deletedAt || b.updatedAt || 0) - (a.deletedAt || a.updatedAt || 0)); }
+export async function restoreProduct(id) {
+  const p = await db.get('products', id); if (!p) return;
+  for (const c of codesOf(p)) { const dup = state.products.find((x) => x.id !== id && codesOf(x).includes(c)); if (dup) throw new Error('Barcode ' + c + ' is now used by ' + dup.name + '. Change it there first, or restore after that.'); }
+  p.deleted = false; delete p.deletedAt; await db.put('products', p); await loadProducts();
+}
+export async function purgeProduct(id) { const p = await db.get('products', id); if (!p) return; p.purged = true; await db.put('products', p); }
 // Exact barcode -> product; digits-only query of 3+ -> every barcode ending in it; else name words.
 // Everything a customer might ask a spare parts shop by: name, part numbers, brand, the car it fits, shelf.
 const partHay = (p) => [p.name, p.category, p.partNo, p.oeNo, p.brand, p.fits, p.xref, p.loc].filter(Boolean).join(' ').toLowerCase();

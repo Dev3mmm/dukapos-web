@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import * as C from './core.js';
 
-export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq'];
+export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq', 'photos'];
 // When the till is opened from the shop's own address (https://their-domain/app/) the cloud is that same address.
 const CLOUD = 'https://dukapos-sync.mtandaokonnect.workers.dev';
 // The Android app also serves the till under /app/ from its own fake address (appassets.androidplatform.net): that is NOT the cloud.
@@ -105,10 +105,13 @@ async function flushCatalog() {
 }
 
 async function dirtyChanges(kind, limit = 300) {
-  const out = [];
+  const out = []; let bytes = 0;
   for (const s of SYNC_STORES) {
     for (const r of await db.all(s)) {
-      if (r._dirty && !(r._sent && r._sent[kind] === r.updatedAt)) { out.push({ store: s, id: r.id, updatedAt: r.updatedAt, data: r }); if (out.length >= limit) return out; }
+      if (r._dirty && !(r._sent && r._sent[kind] === r.updatedAt)) {
+        out.push({ store: s, id: r.id, updatedAt: r.updatedAt, data: r }); bytes += s === 'photos' ? (r.data || '').length + 200 : 600;
+        if (out.length >= limit || bytes > 450000) { out.more = true; return out; } // a photo is about 20-40 KB, so one round carries only a few
+      }
     }
   }
   return out;
@@ -117,7 +120,7 @@ async function dirtyChanges(kind, limit = 300) {
 // One round trip loop against one target (the cloud or the shop hub). Returns true when records from elsewhere arrived.
 async function syncTarget(base, key, holder) {
   let touched = false;
-  for (let round = 0; round < 40; round++) {
+  for (let round = 0; round < 120; round++) {
     const changes = await dirtyChanges(holder.kind);
     const since = Math.max(0, (holder.cursor || 0) - 3000);
     const j = await callAt(base, '/sync', { since, changes: changes.map((c) => ({ store: c.store, id: c.id, updatedAt: c.updatedAt, data: { ...c.data, _dirty: 0, _sent: undefined } })) }, key);
@@ -128,10 +131,10 @@ async function syncTarget(base, key, holder) {
     for (const r of j.changes) {
       if (!SYNC_STORES.includes(r.store)) continue;
       const cur = await db.get(r.store, r.id);
-      if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0, _sent: { cloud: r.updatedAt, hub: r.updatedAt } }); touched = true; if (r.store === 'config') await C.applyConfig(r.data); }
+      if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0, _sent: { cloud: r.updatedAt, hub: r.updatedAt } }); touched = true; if (r.store === 'config') await C.applyConfig(r.data); if (r.store === 'photos') await db.setSetting('onlineFp', ''); }
     }
     holder.cursor = j.cursor; if (j.expires) holder.expires = j.expires;
-    if (!j.more && changes.length < 300) break;
+    if (!j.more && !changes.more) break;
   }
   return touched;
 }

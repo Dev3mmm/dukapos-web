@@ -71,7 +71,7 @@ export async function openVariants(seed, onDone) {
         if (C.can('cost')) p.cost = r.cost; if (!r.id) p.stock = r.stock;
         let saved; try { saved = await C.saveProduct(p); } catch (e) { throw new Error((r.label || r.brand) + ': ' + e.message); }
         r.id = saved.id; r.keep = saved;
-        if (r.__photo) { await db.putRaw('photos', { id: saved.id, data: r.__photo }); r.__photo = ''; republish = true; }
+        if (r.__photo) { await db.put('photos', { id: saved.id, data: r.__photo }); r.__photo = ''; republish = true; }
       }
     } catch (e) { toast(e.message, 4500); return; }
     close();

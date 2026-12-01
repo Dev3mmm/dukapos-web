@@ -5,6 +5,7 @@ import { mailBadge } from './views/team.js';
 import { startAlerts, showAlerts } from './alerts.js';
 import * as C from './core.js';
 import * as Sync from './sync.js';
+import * as db from './db.js';
 import { t } from './i18n.js';
 import { h, $, toast, openLink } from './util.js';
 import { inp } from './ui.js';
@@ -98,6 +99,7 @@ async function background() {
   pollBridge();
   watchUpdates(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
+  if (!(await db.getSetting('photosMarked', false))) { try { for (const r of await db.all('photos')) if (r.data && !r.updatedAt) await db.put('photos', r); await db.setSetting('photosMarked', true); } catch { /* next start */ } }
   if (Sync.status().anyLinked) {
     Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
     addEventListener('dukadirty', () => Sync.nudge());
