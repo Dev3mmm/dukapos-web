@@ -212,3 +212,5 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 
 .brand img{height:1.7em;width:auto;max-width:3.2em;object-fit:contain;vertical-align:middle;margin-right:.45em;border-radius:.3em;background:#fff}
 .inner{margin:.4rem 0 .8rem;padding:.5rem .6rem;border:1px dashed #cfd8d2;border-radius:.6rem}
+.cathead{margin:.8em 0 .2em;padding:.35em .6em;background:var(--g2);color:var(--gd);font-weight:700;border-radius:.4em;position:sticky;top:0}
+.chips{display:flex;flex-wrap:wrap;gap:.35em;margin-bottom:.5em}

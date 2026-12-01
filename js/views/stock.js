@@ -8,37 +8,69 @@ import { lookupBarcode, searchByName } from '../lookup.js';
 import { openSuppliers, openReorder, supplierForm } from './suppliers.js';
 import { REASONS, expiring } from '../report.js';
 import { photoFromFile, cameraPhoto } from '../photo.js';
+import { cropPhoto } from '../crop.js';
 
 const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
-let filter = 'all'; let page = 0; let q = '';
+let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false;
 
 export function render() {
   if (window.__stockFilter) { filter = window.__stockFilter; window.__stockFilter = ''; page = 0; }
   const root = h('div', { class: 'stockv' });
   const list = h('div', { class: 'plist' });
   const search = inp({ class: 'search', placeholder: 'Search products', value: q, oninput: (e) => { q = e.target.value; page = 0; draw(); } });
-  const chips = h('div', { class: 'chips' }, [['all', t('All')], ['low', t('Low')], ['out', t('Out')], ['exp', 'Expiring']].map(([k, t]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), 'data-k': k, onclick: () => { filter = k; page = 0; chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.k === k)); draw(); } }, t)));
+  // Filters. Counts for the "needs fixing" ones help the owner finish setting up the catalogue.
+  let withPhoto = new Set();
+  const loadPhotos = async () => { try { withPhoto = new Set((await db.all('photos')).map((r) => r.id)); } catch { withPhoto = new Set(); } draw(); };
+  const FILTERS = [['all', t('All'), () => true], ['low', 'Almost finished', (p) => p.stock > 0 && p.stock <= p.minStock], ['out', t('Out'), (p) => p.stock <= 0],
+    ['exp', 'Expiring', (p) => expIds().has(p.id)], ['noprice', 'No price', (p) => !(p.price > 0)], ['nocost', 'No cost', (p) => !(p.cost > 0)], ['nophoto', 'No photo', (p) => !withPhoto.has(p.id)], ['nocat', 'No category', (p) => !p.category]];
+  const expIds = () => new Set(expiring(60).map((x) => x.p.id));
+  const FIX = new Set(['noprice', 'nocost', 'nophoto', 'nocat']);
+  const chips = h('div', { class: 'chips' });
+  const drawChips = () => chips.replaceChildren(...FILTERS.filter(([k]) => C.can('cost') || (k !== 'nocost')).map(([k, label, fn]) => {
+    const n = k === 'all' ? '' : C.S.products.filter(fn).length; if (FIX.has(k) && !n && filter !== k) return null;
+    return h('button', { class: 'chip' + (filter === k ? ' on' : ''), onclick: () => { filter = k; page = 0; draw(); } }, label + (n !== '' && (FIX.has(k) || k === 'low' || k === 'out') ? ' (' + n + ')' : ''));
+  }).filter(Boolean));
+  const catSel = sel([['', 'All categories']], '', { onchange: (e) => { cat = e.target.value; page = 0; draw(); } });
+  const groupCb = inp({ type: 'checkbox', checked: group, onchange: (e) => { group = e.target.checked; page = 0; draw(); } });
   const stat = h('div', { class: 'statline' });
+  const catList = () => { const m = new Map(); for (const p of C.S.products) { const k = (p.category || '').trim(); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const rowsNow = () => {
+    let rows = C.findProducts(q, 5000); if (!q) rows = C.S.products;
+    const f = FILTERS.find((x) => x[0] === filter); if (f) rows = rows.filter(f[2]);
+    if (cat === '\u0000none') rows = rows.filter((p) => !p.category); else if (cat) rows = rows.filter((p) => (p.category || '').trim() === cat);
+    return group || cat ? rows.slice().sort((a, b) => (!a.category - !b.category) || (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name)) : rows;
+  };
 
   function draw() {
-    let rows = C.findProducts(q, 5000);
-    if (!q) rows = C.S.products;
-    if (filter === 'low') rows = rows.filter((p) => p.stock > 0 && p.stock <= p.minStock);
-    if (filter === 'out') rows = rows.filter((p) => p.stock <= 0);
-    if (filter === 'exp') { const ids = new Set(expiring(60).map((x) => x.p.id)); rows = rows.filter((p) => ids.has(p.id)); }
+    const cats = catList(); const sorted = [...cats.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    catSel.replaceChildren(h('option', { value: '' }, 'All categories (' + C.S.products.length + ')'), ...sorted.map((k) => h('option', { value: k, selected: k === cat }, k + ' (' + cats.get(k) + ')')), ...(cats.get('') ? [h('option', { value: '\u0000none', selected: cat === '\u0000none' }, 'No category (' + cats.get('') + ')')] : []));
+    catSel.value = cat; drawChips();
+    const rows = rowsNow();
     const val = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.cost, 0);
     const retail = C.S.products.reduce((a, p) => a + Math.max(0, p.stock) * p.price, 0);
-    stat.replaceChildren(h('span', {}, C.S.products.length + ' products'), h('span', {}, C.can('cost') ? 'Stock at cost ' + money(val) : ''), h('span', {}, C.can('cost') ? 'at selling ' + money(retail) : ''));
-    const slice = rows.slice(page * 40, page * 40 + 40);
-    list.replaceChildren(...(slice.length ? slice.map(row) : [h('div', { class: 'empty' }, 'No products here yet. Tap Add product or Import.')]),
+    stat.replaceChildren(h('span', {}, rows.length + ' of ' + C.S.products.length + ' products'), h('span', {}, C.can('cost') ? 'Stock at cost ' + money(val) : ''), h('span', {}, C.can('cost') ? 'at selling ' + money(retail) : ''),
+      rows.length && C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => bulkCategory(rows) }, 'Set category for these ' + rows.length) : null);
+    const slice = rows.slice(page * 40, page * 40 + 40); const out = []; let lastCat = null;
+    for (const p of slice) {
+      if ((group || cat) && (p.category || '') !== lastCat) { lastCat = p.category || ''; out.push(h('div', { class: 'cathead' }, (lastCat || 'No category') + ' (' + rows.filter((x) => (x.category || '') === lastCat).length + ')')); }
+      out.push(row(p));
+    }
+    list.replaceChildren(...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
       rows.length > 40 ? h('div', { class: 'pager' },
         h('button', { class: 'btn ghost', disabled: page === 0, onclick: () => { page--; draw(); } }, 'Back'),
         h('span', {}, (page * 40 + 1) + '-' + Math.min(rows.length, page * 40 + 40) + ' of ' + rows.length),
         h('button', { class: 'btn ghost', disabled: (page + 1) * 40 >= rows.length, onclick: () => { page++; draw(); } }, 'Next')) : null);
   }
+  // Put all the products now showing under one category (for example every arm bush under "Arm bushing").
+  function bulkCategory(rows) {
+    const v = inp({ placeholder: 'e.g. Arm bushing', list: 'catlist' });
+    const close = modal('Set category', h('div', {}, h('p', {}, 'Put these ' + rows.length + ' products under one category:'), field('Category', v), h('datalist', { id: 'catlist' }, [...catList().keys()].filter(Boolean).map((k) => h('option', { value: k }))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { const name = v.value.trim(); if (!name) return toast('Type the category'); for (const p of rows) { p.category = name; await db.put('products', p); } await C.loadProducts(); close(); draw(); toast(rows.length + ' products now in ' + name); } }, 'Apply'))));
+  }
   const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
+  const gapTags = (p) => (FIX.has(filter) ? [!(p.price > 0) && 'no price', !(p.cost > 0) && C.can('cost') && 'no cost', !withPhoto.has(p.id) && 'no photo', !p.category && 'no category'].filter(Boolean).join(', ') : '');
   const row = (p) => h('div', { class: 'prow' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : '') },
-    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')), p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, expTag(p)),
+    h('div', { class: 'pmain' }, h('b', {}, p.name), h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ')), p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, gapTags(p) ? h('small', { class: 'bad' }, 'Missing: ' + gapTags(p)) : null, expTag(p)),
     h('div', { class: 'pnum' }, h('b', {}, money(p.price)), h('small', {}, p.stock + ' ' + (p.unit || 'pcs'))),
     h('div', { class: 'pact' },
       h('button', { class: 'btn sm', onclick: () => receive(p) }, t('+ Stock')),
@@ -75,7 +107,7 @@ export function render() {
   function photoBox(p) {
     const img = h('img', { class: 'pphoto', alt: '', hidden: true }); const file = inp({ type: 'file', accept: 'image/*', hidden: true });
     const show = (data) => { if (data) { img.src = data; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; } rm.hidden = !data; };
-    const use = (data) => { p.__photo = data; p.__photoDel = false; show(data); toast('Photo ready. Press Save.'); };
+    const use = async (data) => { const c = await cropPhoto(data); data = c || data; p.__photo = data; p.__photoDel = false; show(data); toast('Photo ready. Press Save.'); };
     const rm = h('button', { class: 'btn sm ghost danger', type: 'button', hidden: true, onclick: () => { p.__photo = ''; p.__photoDel = true; show(''); } }, 'Remove photo');
     if (p.id) db.get('photos', p.id).then((r) => { if (r && r.data && !p.__photoDel) show(r.data); });
     file.addEventListener('change', async () => { if (!file.files[0]) return; try { use(await photoFromFile(file.files[0])); } catch (e) { toast(e.message); } file.value = ''; });
@@ -96,7 +128,7 @@ export function render() {
       name: inp({ value: p.name || '', placeholder: 'e.g. Blue Band 500g, T-shirt M red, Cement 50kg' }),
       barcode: inp({ value: p.barcode || '', inputmode: 'numeric', placeholder: 'Scan or type (optional)' }),
       codes: inp({ value: (p.codes || []).join(', '), placeholder: 'Other barcodes of the same item, separated by commas' }),
-      category: inp({ value: p.category || '', placeholder: 'e.g. Foods, Paint, Cement' }),
+      category: inp({ value: p.category || '', placeholder: 'e.g. Arm bushing, Brake pads, Rims', list: 'catlist' }),
       unit: sel(UNITS.map((u) => [u, u]), p.unit || 'pcs'),
       price: inp({ type: 'number', inputmode: 'decimal', value: p.price || '' }),
       cost: inp({ type: 'number', inputmode: 'decimal', value: p.cost || '' }),
@@ -157,11 +189,11 @@ export function render() {
         Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, cost: f.cost.value, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
-        let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.del('photos', p.id); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); draw(); toast('Saved');
+        let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.putRaw('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.del('photos', p.id); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); loadPhotos(); toast('Saved');
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', f.category)), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
+      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', h('div', {}, f.category, h('datalist', { id: 'catlist' }, [...catList().keys()].filter(Boolean).map((k) => h('option', { value: k })))))), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
       h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
@@ -222,7 +254,9 @@ export function render() {
 
   root.append(
     h('div', { class: 'toolbar' }, search, C.can('edit') ? h('button', { class: 'btn', onclick: () => edit() }, t('+ Add product')) : null),
-    h('div', { class: 'toolbar wrap' }, chips,
+    chips,
+    h('div', { class: 'toolbar' }, catSel, h('label', { class: 'chk' }, groupCb, h('span', {}, 'Group by category'))),
+    h('div', { class: 'toolbar wrap' },
       h('button', { class: 'btn ghost sm', onclick: scanReceive }, t('Scan to receive')),
       h('button', { class: 'btn ghost sm', onclick: () => openReorder() }, 'Reorder' + (C.lowStock().length ? ' (' + C.lowStock().length + ')' : '')),
       h('button', { class: 'btn ghost sm', onclick: () => openSuppliers(() => draw()) }, 'Suppliers'),
@@ -230,6 +264,7 @@ export function render() {
       C.can('edit') ? h('button', { class: 'btn ghost sm', onclick: importCsv }, t('Import CSV')) : null,
       h('button', { class: 'btn ghost sm', onclick: exportCsv }, t('Export'))),
     stat, list);
+  loadPhotos();
   draw();
   return root;
 }
