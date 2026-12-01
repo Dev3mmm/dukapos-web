@@ -1,4 +1,5 @@
-import { offerUpdate } from './update.js';
+import { offerUpdate, watchUpdates } from './update.js';
+import { applyTheme } from './theme.js';
 import { syncCatalog } from './catalog.js';
 import { mailBadge } from './views/team.js';
 import { startAlerts, showAlerts } from './alerts.js';
@@ -59,7 +60,7 @@ function shell() {
 
 function brandBits() { return [h('img', { src: C.S.shop.logo || 'icons/icon-192.png', alt: '' }), C.S.shop.name]; }
 // Changing the shop name or logo in Settings updates the top bar at once, no reload.
-addEventListener('shopchanged', () => { document.title = C.S.shop.name; const b = document.getElementById('brand'); if (b) b.replaceChildren(...brandBits().filter(Boolean)); const l = document.querySelector('.login h1'); if (l) l.textContent = C.S.shop.name; });
+addEventListener('shopchanged', () => { applyTheme(C.S.shop.theme); document.title = C.S.shop.name; const b = document.getElementById('brand'); if (b) b.replaceChildren(...brandBits().filter(Boolean)); const l = document.querySelector('.login h1'); if (l) l.textContent = C.S.shop.name; });
 
 function loginScreen() {
   const pin = inp({ type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Enter PIN', class: 'pin' });
@@ -95,7 +96,7 @@ function pollBridge() {
 
 async function background() {
   pollBridge();
-  offerUpdate(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
+  watchUpdates(); startAlerts(); setTimeout(() => { if (C.S.shop.shareNames !== false) syncCatalog(); }, 4000);
   await Sync.load();
   if (Sync.status().anyLinked) {
     Sync.start(() => { mailBadge(); if (current === 'sell' || current === 'stock' || current === 'people' || current === 'money') go(current); });
@@ -114,7 +115,7 @@ window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, t
 (async function init() {
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; const b = $('#install'); if (b) b.hidden = false; });
   if ('serviceWorker' in navigator && !window.AndroidBridge) navigator.serviceWorker.register('sw.js').catch(() => {});
-  await C.boot(); document.title = C.S.shop.name;
+  await C.boot(); document.title = C.S.shop.name; applyTheme(C.S.shop.theme);
   // A seller who opens the invite link on the hub's address joins the hub by itself, then signs in with their PIN.
   const jm = /^#join=([A-Za-z0-9]+)/.exec(location.hash);
   if (jm) { try { await Sync.load(); const o = await Sync.hubOrigin(); if (o) { await Sync.joinHub(o, jm[1].toUpperCase()); history.replaceState(null, '', location.pathname); location.reload(); return; } } catch (e) { console.warn(e); } }

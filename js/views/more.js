@@ -10,7 +10,8 @@ import * as esc from '../escpos.js';
 import { checkUpdate, downloadUpdate } from '../update.js';
 import { teamPanel, messagesPanel, hubCard, smsPhoneCard } from './team.js';
 import { methodsCard } from './paymethods.js';
-import { logoFromFile } from '../photo.js';
+import { cropLogo } from '../crop.js';
+import { PRESETS, applyTheme, safeColor, DEFAULT } from '../theme.js';
 import { onlinePanel } from './online.js';
 window.__esc = esc;
 
@@ -100,13 +101,26 @@ async function outboxPanel() {
 }
 
 // Shop logo: shows on the top bar, the printed and shared receipt, and the online shop page.
+// App colour: top bar, buttons and highlights. Saved with the shop settings, so every till and phone gets the same colour.
+function themeBox() {
+  const box = h('div', { class: 'field' });
+  const set = async (c) => { await C.saveShop({ theme: c }); draw(); };
+  const draw = () => {
+    const cur = safeColor(C.S.shop.theme || DEFAULT);
+    const custom = h('input', { type: 'color', value: cur, style: 'width:3rem;min-height:2.2rem;padding:0', onchange: () => set(custom.value) });
+    box.replaceChildren(h('span', {}, 'App colour'), h('div', { class: 'row wrap' }, PRESETS.map(([name, c]) => h('button', { type: 'button', title: name, 'aria-label': name, onclick: () => set(c), style: 'width:2.2rem;height:2.2rem;border-radius:50%;border:3px solid ' + (cur.toLowerCase() === safeColor(c).toLowerCase() ? '#000' : '#fff') + ';box-shadow:0 0 0 1px #bbb;background:' + c }, '')), custom, C.S.shop.theme ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => set('') }, 'Reset') : null),
+      h('small', {}, 'Changes the top bar, buttons and highlights on every phone. Very light colours are darkened so the words stay readable.'));
+  };
+  draw(); return box;
+}
+
 function logoBox() {
   const box = h('div', { class: 'field' });
   const draw = () => {
     const lg = C.S.shop.logo;
-    const pick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { const d = await logoFromFile(pick.files[0]); await C.saveShop({ logo: d }); toast('Logo saved. It now shows on receipts.'); draw(); } catch (e) { toast(e.message); } } });
+    const pick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { const d = await cropLogo(pick.files[0]); pick.value = ''; if (!d) return; await C.saveShop({ logo: d }); toast('Logo saved. It now shows on receipts.'); draw(); } catch (e) { toast(e.message); } } });
     box.replaceChildren(h('span', {}, 'Shop logo (shown on receipts and your online shop)'), h('div', { class: 'row wrap' }, lg ? h('img', { src: lg, alt: '', style: 'max-height:56px;max-width:140px;border:1px solid #ddd;border-radius:.4rem;background:#fff' }) : h('small', {}, 'No logo yet'),
-      h('button', { class: 'btn sm', type: 'button', onclick: () => pick.click() }, lg ? 'Change logo' : 'Add logo'), lg ? h('button', { class: 'btn sm ghost danger', type: 'button', onclick: async () => { await C.saveShop({ logo: '' }); draw(); } }, 'Remove') : null, pick));
+      h('button', { class: 'btn sm', type: 'button', onclick: () => pick.click() }, lg ? 'Change logo' : 'Add logo'), lg ? h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { const d = await cropLogo(lg); if (d) { await C.saveShop({ logo: d }); draw(); } } }, 'Crop') : null, lg ? h('button', { class: 'btn sm ghost danger', type: 'button', onclick: async () => { await C.saveShop({ logo: '' }); draw(); } }, 'Remove') : null, pick));
   };
   draw(); return box;
 }
@@ -121,7 +135,7 @@ async function settingsPanel() {
   const restore = () => { const i = h('input', { type: 'file', accept: '.json', onchange: async () => { try { if (!(await confirmBox('Replace ALL data on this device with the backup?', 'Restore'))) return; await db.importAll(JSON.parse(await i.files[0].text())); await C.boot(); toast('Restored'); location.reload(); } catch (e) { toast(e.message); } } }); i.click(); };
   const connected = !!(window.AndroidBridge);
   return h('div', {},
-    h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), logoBox(), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
+    h('div', { class: 'card' }, h('h4', {}, t('Shop')), h('div', { class: 'grid2' }, field('Shop name', f.name), field('Shop phone', f.phone)), logoBox(), themeBox(), field('Receipt footer', f.footer), field('Low stock warning (default)', f.low), field(t('Language'), f.lang),
       h('h4', {}, 'Product catalogue'), h('label', { class: 'chk' }, f.share, h('span', {}, 'Share my product names and barcodes with other DukaPOS shops, and use theirs. Never prices, stock or customers.')),
       h('h4', {}, 'Credit reminders'), h('div', { class: 'grid2' }, field('Text customers who owe every (days)', f.gap), field('Send the texts at (hour, 0 to 23)', f.hour, 'The evening before, the app tells you who will be texted.')), methodsCard({ compact: true }), field('Other words for how to pay (used only when no payment method is set above)', f.pay),
       h('h4', {}, 'Tax (KRA)'), h('label', { class: 'chk' }, f.vat, h('span', {}, 'My prices include VAT: show VAT and my KRA PIN on receipts')), field('KRA PIN', f.kra, 'Receipts show VAT by tax class. Sending receipts live to KRA (eTIMS) needs your KRA device approval and is a separate step.'),
@@ -195,11 +209,21 @@ function printerBox() {
     field('Printer', pr), field('Paper', paper), h('label', { class: 'chk' }, auto, h('span', {}, 'Print the receipt automatically after each sale')),
     s.printer ? h('button', { class: 'btn sm ghost', onclick: () => { const { receiptBytes, toBase64 } = window.__esc || {}; if (window.__esc) B.btPrint(s.printer, toBase64(receiptBytes({ shop: s.name, phone: s.phone, pin: '', no: 'TEST', when: 'Printer test', items: [{ name: 'Test item', qty: 1, price: '100', total: '100' }], discount: '', total: '100', pays: [[t('Cash'), '100']], vat: [], balance: '', footer: s.footer }, Number(s.paper) || 32))); } }, 'Print a test receipt') : null);
 }
+// Steps for when the phone does not show the permission box (denied before, or Android blocks it for apps installed from a downloaded file).
+function smsHelp() {
+  const B = window.AndroidBridge;
+  modal('Turn on SMS in the phone settings', h('div', {}, h('p', {}, 'The phone is not showing the permission box. Do this once:'),
+    h('ol', {}, h('li', {}, 'Tap the button below. The app page in the phone settings opens.'), h('li', {}, 'If you see three dots at the top right, tap them and choose "Allow restricted settings". Some phones ask for your PIN.'), h('li', {}, 'Tap Permissions, then SMS, then choose Allow.'), h('li', {}, 'Come back here and open Settings again. It should say given.')),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { try { B.openAppSettings(); } catch { toast('Open Settings > Apps > this app > Permissions > SMS', 5000); } } }, 'Open app settings'))));
+}
 function simBox() {
   const B = window.AndroidBridge; let sims = []; try { sims = JSON.parse(B.sims()); } catch { /* none */ }
-  const ok = B.smsAllowed();
+  const ok = B.smsAllowed(); const canRead = B.smsReadAllowed ? B.smsReadAllowed() : ok;
+  // The phone shows the permission box only once or twice. If it stays missing after the tap, send the owner to the app's settings page.
+  const ask = (what) => { B.askPermissions(); setTimeout(() => { const now = what === 'read' ? (B.smsReadAllowed ? B.smsReadAllowed() : B.smsAllowed()) : B.smsAllowed(); if (now) { toast('Permission given. Open this page again to see it.', 4000); return; } smsHelp(); }, 2500); };
   return h('div', {},
-    ok ? h('p', { class: 'ok' }, 'SMS permission given') : h('div', {}, h('p', { class: 'bad' }, 'SMS permission is missing, so texts cannot be sent.'), h('button', { class: 'btn sm', onclick: () => B.askPermissions() }, 'Give permission')),
+    ok ? h('p', { class: 'ok' }, 'Permission to send texts: given') : h('div', {}, h('p', { class: 'bad' }, 'SMS permission is missing, so texts cannot be sent.'), h('button', { class: 'btn sm', onclick: () => ask('send') }, 'Give permission')),
+    canRead ? h('p', { class: 'ok' }, 'Permission to read M-Pesa messages: given') : h('div', {}, h('p', { class: 'bad' }, 'The app cannot read M-Pesa messages yet, so payments will not be matched by themselves.'), h('button', { class: 'btn sm', onclick: () => ask('read') }, 'Allow reading M-Pesa messages'), h('button', { class: 'btn sm ghost', onclick: () => smsHelp() }, 'It does nothing? Open settings')),
     printerBox(),
     sims.length > 1 ? field('Send texts from which SIM?', sel(sims.map((x) => [String(x.subId), 'SIM ' + x.slot + ' ' + x.name]), String((sims.find((x) => x.chosen) || sims[0]).subId), { onchange: (e) => { B.setSim(parseInt(e.target.value, 10)); toast('SIM saved'); } })) : null);
 }

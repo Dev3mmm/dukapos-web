@@ -66,7 +66,7 @@ export async function boot() {
   db.persist();
   state.shop = {
     name: await db.getSetting('shopName', 'My Shop'),
-    logo: await db.getSetting('logo', ''), credHour: await db.getSetting('credHour', 10), siteUrl: await db.getSetting('siteUrl', ''),
+    theme: await db.getSetting('theme', ''), logo: await db.getSetting('logo', ''), credHour: await db.getSetting('credHour', 10), siteUrl: await db.getSetting('siteUrl', ''),
     phone: await db.getSetting('shopPhone', ''),
     footer: await db.getSetting('footer', 'Thank you for shopping with us'),
     ownerPin: await db.getSetting('ownerPin', ''),
@@ -100,7 +100,7 @@ export async function boot() {
   await loadMethods();
 }
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
-const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway', 'logo', 'credHour'];
+const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway', 'logo', 'credHour', 'theme'];
 const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
 export async function applyConfig(rec) {
   for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); dispatchEvent(new Event('shopchanged')); }
