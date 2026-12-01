@@ -33,12 +33,22 @@ export function render() {
   const catSel = sel([['', 'All categories']], '', { onchange: (e) => { cat = e.target.value; page = 0; draw(); } });
   const groupCb = inp({ type: 'checkbox', checked: group, onchange: (e) => { group = e.target.checked; page = 0; draw(); } });
   const stat = h('div', { class: 'statline' });
-  const catList = () => { const m = new Map(); for (const p of C.S.products) { const k = (p.category || '').trim(); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  // Categories, case-insensitive ("Arm bushing" and "ARM BUSHING" are one). Key = the most used spelling; count = products.
+  const catList = () => { const spell = new Map(); for (const p of C.S.products) { const k = (p.category || '').trim(); if (!k) continue; const lk = k.toLowerCase(); const e = spell.get(lk) || new Map(); e.set(k, (e.get(k) || 0) + 1); spell.set(lk, e); }
+    const best = new Map(); for (const [lk, e] of spell) best.set(lk, [...e.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+    const m = new Map(); for (const p of C.S.products) { const k = (p.category || '').trim(); const key = k ? best.get(k.toLowerCase()) : ''; m.set(key, (m.get(key) || 0) + 1); } return m; };
+  // Tap-to-fill suggestions under a category box (the phone's own drop-down list covered the form, so we draw our own).
+  const catChips = (input) => {
+    const box = h('div', { class: 'chips', style: 'margin:.3em 0 0' });
+    const draw = () => { const w = input.value.trim().toLowerCase(); const list = [...catList().keys()].filter((k) => k && k.toLowerCase() !== w && (!w || k.toLowerCase().includes(w))).sort((a, b) => a.localeCompare(b)).slice(0, 8);
+      box.replaceChildren(...list.map((k) => h('button', { class: 'chip', type: 'button', onclick: () => { input.value = k; draw(); } }, k))); };
+    input.addEventListener('input', draw); draw(); return box;
+  };
   const rowsNow = () => {
     let rows = C.findProducts(q, 5000); if (!q) rows = C.S.products;
     const f = FILTERS.find((x) => x[0] === filter); if (f) rows = rows.filter(f[2]);
-    if (cat === '\u0000none') rows = rows.filter((p) => !p.category); else if (cat) rows = rows.filter((p) => (p.category || '').trim() === cat);
-    return group || cat ? rows.slice().sort((a, b) => (!a.category - !b.category) || (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name)) : rows;
+    if (cat === '\u0000none') rows = rows.filter((p) => !p.category); else if (cat) rows = rows.filter((p) => (p.category || '').trim().toLowerCase() === cat.toLowerCase());
+    return group || cat ? rows.slice().sort((a, b) => (!a.category - !b.category) || (a.category || '').toLowerCase().localeCompare((b.category || '').toLowerCase()) || a.name.localeCompare(b.name)) : rows;
   };
 
   function draw() {
@@ -52,7 +62,7 @@ export function render() {
       rows.length && C.can('edit') ? h('button', { class: 'btn sm ghost', onclick: () => bulkCategory(rows) }, 'Set category for these ' + rows.length) : null);
     const slice = rows.slice(page * 40, page * 40 + 40); const out = []; let lastCat = null;
     for (const p of slice) {
-      if ((group || cat) && (p.category || '') !== lastCat) { lastCat = p.category || ''; out.push(h('div', { class: 'cathead' }, (lastCat || 'No category') + ' (' + rows.filter((x) => (x.category || '') === lastCat).length + ')')); }
+      if ((group || cat) && (p.category || '').trim().toLowerCase() !== lastCat) { lastCat = (p.category || '').trim().toLowerCase(); out.push(h('div', { class: 'cathead' }, (lastCat ? (sorted.find((k) => k.toLowerCase() === lastCat) || p.category) : 'No category') + ' (' + rows.filter((x) => (x.category || '').trim().toLowerCase() === lastCat).length + ')')); }
       out.push(row(p));
     }
     list.replaceChildren(...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
@@ -63,9 +73,9 @@ export function render() {
   }
   // Put all the products now showing under one category (for example every arm bush under "Arm bushing").
   function bulkCategory(rows) {
-    const v = inp({ placeholder: 'e.g. Arm bushing', list: 'catlist' });
-    const close = modal('Set category', h('div', {}, h('p', {}, 'Put these ' + rows.length + ' products under one category:'), field('Category', v), h('datalist', { id: 'catlist' }, [...catList().keys()].filter(Boolean).map((k) => h('option', { value: k }))),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { const name = v.value.trim(); if (!name) return toast('Type the category'); for (const p of rows) { p.category = name; await db.put('products', p); } await C.loadProducts(); close(); draw(); toast(rows.length + ' products now in ' + name); } }, 'Apply'))));
+    const v = inp({ placeholder: 'e.g. Arm bushing' });
+    const close = modal('Set category', h('div', {}, h('p', {}, 'Put these ' + rows.length + ' products under one category:'), field('Category', v), catChips(v),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { let name = v.value.trim(); if (!name) return toast('Type the category'); name = [...catList().keys()].find((k) => k && k.toLowerCase() === name.toLowerCase()) || name; for (const p of rows) { p.category = name; await db.put('products', p); } await C.loadProducts(); close(); draw(); toast(rows.length + ' products now in ' + name); } }, 'Apply'))));
   }
   const expTag = (p) => { const e = C.expiryOf(p); if (!e) return null; const d = Math.ceil((e.expiry - Date.now()) / 864e5); return h('small', { class: e.expired ? 'bad' : d <= 60 ? 'warnx' : '' }, e.expired ? 'EXPIRED ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' }) : 'Expires ' + new Date(e.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })); };
   const gapTags = (p) => (FIX.has(filter) ? [!(p.price > 0) && 'no price', !(p.cost > 0) && C.can('cost') && 'no cost', !withPhoto.has(p.id) && 'no photo', !p.category && 'no category'].filter(Boolean).join(', ') : '');
@@ -128,7 +138,7 @@ export function render() {
       name: inp({ value: p.name || '', placeholder: 'e.g. Blue Band 500g, T-shirt M red, Cement 50kg' }),
       barcode: inp({ value: p.barcode || '', inputmode: 'numeric', placeholder: 'Scan or type (optional)' }),
       codes: inp({ value: (p.codes || []).join(', '), placeholder: 'Other barcodes of the same item, separated by commas' }),
-      category: inp({ value: p.category || '', placeholder: 'e.g. Arm bushing, Brake pads, Rims', list: 'catlist' }),
+      category: inp({ value: p.category || '', placeholder: 'e.g. Arm bushing, Brake pads, Rims' }),
       unit: sel(UNITS.map((u) => [u, u]), p.unit || 'pcs'),
       price: inp({ type: 'number', inputmode: 'decimal', value: p.price || '' }),
       cost: inp({ type: 'number', inputmode: 'decimal', value: p.cost || '' }),
@@ -193,7 +203,7 @@ export function render() {
       } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', h('div', {}, f.category, h('datalist', { id: 'catlist' }, [...catList().keys()].filter(Boolean).map((k) => h('option', { value: k })))))), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
+      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', h('div', {}, f.category, catChips(f.category)))), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
       h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       h('div', { class: 'grid2' }, field('Selling price', f.price), field('Cost price', f.cost)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),

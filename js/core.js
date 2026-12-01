@@ -164,6 +164,7 @@ export async function saveProduct(p) {
   p.vat = p.vat || 'B';
   p.supplierId = p.supplierId || '';
   for (const k of ['partNo', 'oeNo', 'brand', 'grade', 'fits', 'loc', 'xref']) p[k] = String(p[k] || '').trim();
+  p.category = String(p.category || '').trim(); if (p.category) { const same = state.products.find((x) => x.id !== p.id && (x.category || '').trim().toLowerCase() === p.category.toLowerCase()); if (same) p.category = same.category.trim(); }
   p.reorderQty = p.reorderQty === '' || p.reorderQty == null ? 0 : num(p.reorderQty);
   p.price = num(p.price); p.cost = num(p.cost); p.stock = num(p.stock);
   p.minStock = p.minStock === '' || p.minStock == null ? state.shop.lowDefault : num(p.minStock);
