@@ -236,3 +236,11 @@ button.alert{display:block;overflow:hidden;white-space:normal;min-width:0;line-h
 .qfhead{position:sticky;top:0;background:var(--g2);font-size:.78em;font-weight:700;color:var(--gd);justify-content:flex-end}.qfhead span:first-child{flex:1;text-align:left}.qfhead span{width:4.6em;text-align:center}.qfhead span:first-child{width:auto}
 .qfname{flex:1;min-width:0;font-size:.88em;line-height:1.2}.qfname small{display:block;color:var(--mut);font-size:.8em}
 input.qf{width:4.6em;min-height:34px;padding:.2em .3em;text-align:right;flex:none}
+
+.pcard{background:#f6faf7;border:1px solid #d7e8dd;border-radius:14px;padding:.7em .8em .5em;margin:.2em 0 .7em}
+.pcard h4{margin:0 0 .5em;font-size:.95em;color:var(--g);letter-spacing:.02em}
+.pcard input,.pcard select{font-size:1.05em}
+.pmore{border:1px dashed #c9d6ce;border-radius:14px;padding:.4em .8em;margin:.2em 0 .7em}
+.pmore>summary{cursor:pointer;font-weight:600;color:var(--g);padding:.35em 0}
+.savebar{position:sticky;bottom:0;background:#fff;padding:.6em 0 .2em;margin-top:.5em;border-top:1px solid var(--line);z-index:2}
+.savebar .btn:last-child{flex:1;min-width:40%;font-size:1.05em;padding:.75em 1em}

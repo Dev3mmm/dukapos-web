@@ -186,6 +186,16 @@ export function render() {
       f.codes.value = f.codes.value.trim() ? f.codes.value.trim().replace(/[,;|\s]+$/, '') + ', ' + c : c; return 'Added ' + c + ' (' + (have.length + 1) + ' codes now). Scan the next one, or close.';
     } }) }, 'Scan other codes');
     const sugg = h('div', { class: 'bcnote', hidden: true });
+    // Products already in this shop whose name matches what is being typed (all typed words found), with a warning when it is the same name.
+    const have = h('div', { class: 'bcnote', hidden: true });
+    const showHave = () => {
+      have.replaceChildren(); have.hidden = true;
+      const ws = f.name.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); if (!ws.length || ws.join('').length < 2) return;
+      const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); const me = nk(f.name.value);
+      const list = C.S.products.filter((x) => x.id !== p.id && !x.deleted && ws.every((w) => nk(x.name + ' ' + (x.partNo || '')).includes(w))).slice(0, 6); if (!list.length) return;
+      have.hidden = false; have.append(h('b', {}, 'Already in your shop'), ...list.map((x) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { close(); edit(x); } }, h('b', {}, x.name), h('small', {}, (x.category || 'No category') + ' · ' + money(x.price) + ' · ' + x.stock + ' ' + (x.unit || 'pcs') + (nk(x.name) === me ? ' · SAME NAME' : '')))), h('small', {}, 'Tap one to open it and add stock. The same name in the same category cannot be saved twice.'));
+    };
+    f.name.addEventListener('input', showHave);
     let sTimer;
     f.name.addEventListener('input', () => {
       clearTimeout(sTimer); sugg.hidden = true; sugg.replaceChildren();
@@ -222,21 +232,26 @@ export function render() {
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
         let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.put('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.put('photos', { id: p.id, data: '', deleted: true }); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); loadPhotos(); toast('Saved');
-      } catch (e) { if (e.dupOf) p.__allowDup = true; toast(e.message); }
+      } catch (e) { toast(e.message); }
     };
     const close = modal(p.id ? 'Edit product' : 'New product', h('div', {},
-      field(t('Name'), f.name), sugg, h('div', { class: 'grid2' }, field('Barcode', h('div', { class: 'inrow' }, f.barcode, sc)), field('Category', h('div', {}, f.category, catChips(f.category)))), field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'), note,
-      h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
+      h('div', { class: 'pcard' }, h('h4', {}, '1. What is it?'), field(t('Name'), f.name), have, sugg, field('Category', h('div', {}, f.category, catChips(f.category))), field('Barcode (scan or type, optional)', h('div', { class: 'inrow' }, f.barcode, sc)), note),
+      h('div', { class: 'pcard' }, h('h4', {}, '2. Price and stock'),
       h('div', { class: 'grid2' }, field('Selling price', f.price), C.can('cost') ? field('Cost price', f.cost) : null),
-      h('div', { class: 'grid2' }, field('Trade price (garages, mechanics)', f.price2), field('Warranty (months)', f.warranty)),
       h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
+      field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
+      ),
       h('details', { open: true }, h('summary', {}, 'Photo and description for the online shop'), photoBox(p), field('Description', f.desc)),
+      h('details', { class: 'pmore' }, h('summary', {}, '3. More options (trade price, other barcodes, car fitment, packs, supplier, tax)'),
+        field('Other barcodes (same item, different pack or batch)', h('div', { class: 'inrow' }, f.codes, scMore), 'Tap Scan other codes and point the camera at each pack, one after another. Save when done. Any of these codes then sells this same product.'),
+      h('div', { class: 'grid2' }, field('Trade price (garages, mechanics)', f.price2), field('Warranty (months)', f.warranty)),
+      h('details', { open: !!(p.partNo || p.oeNo || p.brand || p.fits) }, h('summary', {}, 'Spare part details (part number, brand, fits car, shelf)'), h('div', { class: 'grid2' }, field('Part number', f.partNo), field('OE number', f.oeNo)), h('div', { class: 'grid2' }, field('Brand', f.brand), field('Grade', f.grade)), field('Fits (make, model, years)', f.fits), h('div', { class: 'grid2' }, field('Shelf / bin', f.loc), field('Replaces / cross-reference', f.xref))),
       field('How you sell it', f.sellBy, 'Weight or length: the seller types how much (2.5 kg, 3 metres, or "KSh 500 worth"). Price above is then per unit.'),
       h('details', { open: pk.some((k) => k.name.value) }, h('summary', {}, 'Packs and bundles (optional)'), h('p', {}, 'Stock is counted in the unit above (for example one tablet). Add the ways you also sell it: "2 tabs" = 2 units for KSh 10, "strip" = 10 units for KSh 40, "box" = 100 units for KSh 350. The seller taps the pack, or types any loose amount.'), ...pk.map((k) => h('div', { class: 'grid3' }, k.name, k.qty, k.price))),
-      field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
       field('Supplier', f.supplier), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { f.supplier.append(h('option', { value: sv.id }, sv.name)); f.supplier.value = sv.id; }) }, '+ New supplier')), field('Order this many when low', f.reorder, 'Used when you text the supplier'),
       C.S.shop.vatOn ? field('Tax class', f.vat, 'B 16% is standard. Use A for exempt items such as unprocessed foods, E 8% for fuel.') : null,
-      h('div', { class: 'row end' },
+      ),
+      h('div', { class: 'row end savebar' },
         p.id ? h('button', { class: 'btn danger ghost', onclick: async () => { if (await confirmBox('Delete ' + p.name + '? It goes to the Recycle bin (Stock, three dots menu) and you can bring it back with its sales history.', 'Delete')) { await C.deleteProduct(p.id); close(); draw(); } } }, t('Delete')) : null,
         p.id && p.stock > 0 ? h('button', { class: 'btn ghost', onclick: () => { close(); writeOff(p); } }, 'Write off') : null,
         p.id ? h('button', { class: 'btn ghost', onclick: () => { close(); openVariants(p.family ? { family: p.family } : p, draw); } }, 'Other types / sizes...') : null,
