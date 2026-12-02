@@ -189,6 +189,9 @@ export async function saveProduct(p) {
     const dup = state.products.find((x) => x.id !== p.id && codesOf(x).includes(c));
     if (dup) throw new Error('Barcode ' + c + ' already used by ' + dup.name);
   }
+  // Same product typed twice: same name (ignoring case, spaces, dashes) as a live product is almost always a mistake. Tick "add anyway" in the form (p.__allowDup) to keep both.
+  const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (!p.__allowDup) { const same = state.products.find((x) => x.id !== p.id && !x.deleted && nk(x.name) === nk(p.name)); if (same) { const e = new Error('Already in your shop: ' + same.name + ' (' + same.stock + ' ' + (same.unit || 'pcs') + ' in stock). Open it and add stock instead. Different item with the same name? Press Save again to add it anyway.'); e.dupOf = same.id; throw e; } }
   const isNew = !p.id; const before = isNew ? null : state.byId.get(p.id);
   if (before && before !== p) { const ch = []; if (num(before.price) !== p.price) ch.push('price ' + before.price + ' to ' + p.price); if (num(before.cost) !== p.cost) ch.push('cost ' + before.cost + ' to ' + p.cost); if ((before.price2 || 0) !== p.price2) ch.push('trade price ' + (before.price2 || 0) + ' to ' + p.price2); if (before.name !== p.name) ch.push('name was ' + before.name); if (ch.length) audit('edit', p.name + ': ' + ch.join(', ')); }
   // Form helpers such as __photo (a whole picture) must never be stored on the product: it made the record too big to sync, so the product never reached the other phones.
