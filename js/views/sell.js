@@ -91,19 +91,28 @@ export function render() {
     return out; };
   // Long lists show 40 at a time, with a button for the rest.
   const paged = (list) => { const out = tiles(list.slice(0, shown)); if (list.length > shown) out.push(h('button', { class: 'btn ghost showmore', onclick: () => { shown += 40; showResults(); } }, 'Show more (' + (list.length - shown) + ' left)')); return out; };
-  let freq = [];
-  const loadFrequent = async () => { freq = await C.frequent(12); if (!search.value.trim()) showResults(); };
+  // The home of Sell is what sold most: today, this week, this month or this year. Search or a category lists the rest.
+  const PERIODS = [['day', 'Today', 'today'], ['week', 'Week', 'in the last 7 days'], ['month', 'Month', 'in the last 30 days'], ['year', 'Year', 'in the last 12 months']];
+  let per = 'day'; let freq = []; const soldMap = new Map(); let showSold = false;
+  const perBar = h('div', { class: 'pertabs' });
+  const sinceOf = (k) => (k === 'day' ? new Date().setHours(0, 0, 0, 0) : Date.now() - { week: 7, month: 30, year: 365 }[k] * 86400000);
+  const drawPer = () => perBar.replaceChildren(...PERIODS.map(([k, l]) => h('button', { class: 'pertab' + (per === k ? ' on' : ''), onclick: () => { per = k; shown = 40; drawPer(); loadFrequent(); } }, l)));
+  const loadFrequent = async () => {
+    const top = await C.topSold(sinceOf(per), 24); soldMap.clear(); top.forEach((x) => soldMap.set(x.p.id, x.qty)); freq = top.map((x) => x.p);
+    if (!search.value.trim() && !selCat) showResults();
+  };
   const showResults = () => {
-    const q = search.value.trim();
+    const q = search.value.trim(); perBar.hidden = !!(q || selCat);
     if (!q && selCat) {
       const list = C.S.products.filter((p) => (p.category || '').trim().toLowerCase() === selCat).sort((a, b) => a.name.localeCompare(b.name));
       results.replaceChildren(...(list.length ? paged(list) : [h('div', { class: 'empty' }, 'Nothing in this category.')])); return;
     }
     if (!q) {
       if (!C.S.products.length) { results.replaceChildren(h('div', { class: 'empty' }, 'No products yet. Add them in Stock (+ Add product or Import CSV), or scan a barcode and add it on the spot.')); return; }
-      const freqIds = new Set(freq.map((p) => p.id)); const rest = C.S.products.filter((p) => !freqIds.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
-      results.replaceChildren(...(freq.length ? [h('div', { class: 'tiles-head' }, 'Sold most often'), ...tiles(freq)] : []), h('div', { class: 'tiles-head' }, 'All products (' + rest.length + ')'), ...paged(rest));
-      return;
+      showSold = true;
+      results.replaceChildren(...(freq.length ? [h('div', { class: 'tiles-head' }, 'Sold most ' + PERIODS.find((x) => x[0] === per)[2]), ...tiles(freq)]
+        : [h('div', { class: 'empty' }, 'Nothing sold ' + PERIODS.find((x) => x[0] === per)[2] + ' yet. Search a product above, or pick a category.')]));
+      showSold = false; return;
     }
     const list = C.findProducts(q, 60);
     results.replaceChildren(...(list.length ? paged(list) : [h('div', { class: 'empty' }, 'Nothing found. ',
@@ -118,7 +127,7 @@ export function render() {
   }
   const tile = (p) => h('button', { class: 'prd' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
     h('div', { class: 'pd-main' }, h('b', {}, p.name), (p.partNo || p.brand || p.loc) ? h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' \u00B7 ')) : null),
-    h('div', { class: 'pd-price' }, h('b', {}, money(C.priceOf(p, level))), h('small', {}, stockTxt(p) + (p.sellBy === 'weight' ? ' \u00B7 by weight' : ''))),
+    h('div', { class: 'pd-price' }, h('b', {}, money(C.priceOf(p, level))), h('small', {}, (showSold && soldMap.get(p.id) ? soldMap.get(p.id) + ' sold \u00B7 ' : '') + stockTxt(p) + (p.sellBy === 'weight' ? ' \u00B7 by weight' : ''))),
     h('span', { class: 'pd-add', 'aria-hidden': 'true' }, p.stock <= 0 ? '!' : '+'));
 
   // Cashier typed a name in the scanner after a barcode was not found: add it, and save the barcode on it so it scans next time.
@@ -378,8 +387,8 @@ export function render() {
 
   root.append(
     h('div', { class: 'sell-top' }, search, h('button', { class: 'btn scanbtn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan'))),
-    custBar, h('div', { class: 'sell-grid' }, h('div', {}, catBar, results), cartBox), bar);
-  drawCats(); showResults(); drawCust(); drawCart(); loadFrequent();
+    custBar, h('div', { class: 'sell-grid' }, h('div', {}, catBar, perBar, results), cartBox), bar);
+  drawCats(); drawPer(); showResults(); drawCust(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
   return root;
 }

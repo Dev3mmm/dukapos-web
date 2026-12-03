@@ -290,3 +290,8 @@ main{overflow-x:hidden}
 .sprow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:.5em;align-items:start;padding:.5em 0;border-bottom:1px solid var(--line)}
 .sp-in small{display:block;font-size:.74em;margin-top:2px;font-weight:700}
 @media(max-width:420px){.sprow{grid-template-columns:minmax(0,1fr) 100px auto}}
+
+/* Sell home: best sellers by period */
+.pertabs{display:grid;grid-template-columns:repeat(4,1fr);gap:.3em;background:#e9eeeb;border-radius:12px;padding:.25em;margin-bottom:.4em}
+.pertab{border:0;background:none;border-radius:9px;padding:.45em .2em;font-weight:600;color:var(--mut);cursor:pointer}
+.pertab.on{background:#fff;color:var(--g);box-shadow:0 1px 4px rgba(20,40,30,.15)}

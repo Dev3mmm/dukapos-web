@@ -274,6 +274,13 @@ export async function frequent(n = 12, days = 60) {
   for (const s of sales) for (const i of s.items) if (i.pid) q.set(i.pid, (q.get(i.pid) || 0) + i.qty);
   return [...q.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => state.byId.get(id)).filter(Boolean).slice(0, n);
 }
+// Best sellers since a moment in time: [{ p, qty }], most sold first.
+export async function topSold(since, n = 20) {
+  const sales = (await db.range('sales', 'ts', since, Date.now() + 1)).filter((s) => !s.voided);
+  const q = new Map();
+  for (const s of sales) for (const i of s.items) if (i.pid) q.set(i.pid, (q.get(i.pid) || 0) + i.qty * (i.mult || 1));
+  return [...q.entries()].sort((a, b) => b[1] - a[1]).map(([id, qty]) => ({ p: state.byId.get(id), qty })).filter((x) => x.p).slice(0, n);
+}
 // ---------- suppliers ----------
 export async function loadSuppliers() {
   state.suppliers = (await db.all('suppliers')).filter((s) => !s.deleted).sort((a, b) => a.name.localeCompare(b.name));
