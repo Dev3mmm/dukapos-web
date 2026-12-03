@@ -165,7 +165,24 @@ export function render() {
     custBar.replaceChildren(h('button', { class: 'custbtn' + (custRec ? ' on' : ''), onclick: () => pickCustomer(setCust) },
       h('b', {}, custRec ? (custRec.name || showPhone(custRec.phone)) : 'Walk-in customer'),
       h('small', {}, custRec ? showPhone(custRec.phone) + (n ? ' \u00B7 ' + n + ' special price' + (n > 1 ? 's' : '') : ' \u00B7 no special prices yet') : 'Tap to choose a regular customer. Their special prices apply.')),
+      custRec ? h('button', { class: 'btn sm', onclick: () => specialModal() }, 'Set prices') : null,
       custRec ? h('button', { class: 'btn sm ghost', onclick: () => setCust(null) }, 'Clear') : null);
+  }
+  // Search a product and type the price this customer always pays. It shows at once if that price is below cost.
+  function specialModal() {
+    if (!custRec) return; const who = custRec.name || showPhone(custRec.phone);
+    const q = inp({ class: 'search', placeholder: 'Search product for ' + who }); const list = h('div', {});
+    const draw = () => list.replaceChildren(...C.findProducts(q.value, 30).map((p) => {
+      const i = inp({ type: 'number', inputmode: 'decimal', value: C.specialPrice(custRec, p.id) || '', placeholder: String(p.price) }); const warn = h('small', {});
+      const chk = () => { const v = num(i.value); const see = C.can('stock');
+        if (v > 0 && p.cost > 0 && v < p.cost - 0.005) { warn.className = 'bad'; warn.textContent = lossNote(p.cost - v, p.cost); }
+        else if (v > 0 && p.cost > 0 && see) { warn.className = 'ok'; warn.textContent = 'Profit ' + money(v - p.cost) + ' each'; } else { warn.className = ''; warn.textContent = ''; } };
+      i.addEventListener('input', chk); chk();
+      return h('div', { class: 'sprow' }, h('div', { class: 'pd-main' }, h('b', {}, p.name), h('small', {}, 'Normal ' + money(p.price))), h('div', { class: 'sp-in' }, i, warn),
+        h('button', { class: 'btn sm', onclick: async () => { custRec = await C.setSpecialPrice(custRec.id, p.id, i.value); toast(num(i.value) > 0 ? p.name + ' is ' + money(num(i.value)) + ' for ' + who : 'Special price removed'); setCust(custRec); } }, 'Save'));
+    }));
+    q.addEventListener('input', draw);
+    modal('Prices for ' + who, h('div', {}, q, list)); draw(); setTimeout(() => q.focus(), 50);
   }
   // Choosing a customer re-prices the cart with their special prices; clearing puts normal prices back.
   function setCust(c) {
@@ -177,12 +194,16 @@ export function render() {
     }
     drawCust(); drawCart();
   }
+  // Below cost: the price is lower than what the product cost. The amount is shown to people who may see stock costs.
+  const lossOf = (l) => (l.cost > 0 && l.price < l.cost - 0.005 ? l.cost - l.price : 0);
+  const lossNote = (loss, cost) => (C.can('stock') ? 'Loss of ' + money(loss) + ' each (cost ' + money(cost) + ')' : 'Below cost');
   function drawCart() {
-    const tot = C.cartTotals(cart, discount);
+    const tot = C.cartTotals(cart, discount); const costTot = cart.reduce((a, l) => a + (l.cost || 0) * l.qty, 0); const wholeLoss = costTot > 0 && tot.total < costTot - 0.5 ? costTot - tot.total : 0;
     cartBox.classList.toggle('filled', cart.length > 0);
     cartBox.replaceChildren(
       cart.length ? h('div', { class: 'lines' }, cart.map((l, idx) => h('div', { class: 'line' },
         h('div', { class: 'ln-name' }, h('b', {}, l.name), l.warranty ? inp({ class: 'serial', placeholder: 'Serial no. (' + l.warranty + ' month warranty)', value: l.serial || '', onchange: (e) => { l.serial = e.target.value.trim(); } }) : null,
+          lossOf(l) ? h('small', { class: 'bad lossnote' }, lossNote(lossOf(l), l.cost)) : null,
           C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: async (e) => {
             l.price = num(e.target.value); l.manual = true; l.sp = false; drawCart();
             const p = custRec && l.pid && (l.mult || 1) === 1 ? C.S.byId.get(l.pid) : null;
@@ -196,6 +217,7 @@ export function render() {
           h('button', { onclick: () => { l.qty += 1; drawCart(); } }, '+')),
         h('div', { class: 'ln-total' }, money(l.qty * l.price)),
         h('button', { class: 'rm', 'aria-label': 'Remove ' + l.name, onclick: () => { cart.splice(idx, 1); drawCart(); } }, '×')))) : h('div', { class: 'empty' }, t('Cart empty. Scan or tap a product.')),
+      wholeLoss ? h('div', { class: 'lossbar' }, C.can('stock') ? 'This sale is below cost: you lose ' + money(wholeLoss) : 'This sale is below cost') : null,
       h('div', { class: 'cart-foot' },
         h('button', { class: 'link', onclick: async () => {
           if (!C.can('discount')) { const pin = await askPin('Owner PIN to give a discount'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }
@@ -229,11 +251,12 @@ export function render() {
     const mp = h('div', { class: 'mpesa-pick' });
     const gapD = num(C.S.shop.credGap) || 2;
     const dateNote = h('small', {}, 'No date: the system texts them every ' + gapD + ' days until they pay.');
-    const dChips = h('div', { class: 'quick' }, [['No date', null], ['Tomorrow', 1], ['In 3 days', 3], ['In 1 week', 7], ['In 2 weeks', 14]].map(([l, n], i) => h('button', { type: 'button', class: 'chip' + (i === 0 ? ' on' : ''), onclick: (e) => {
-      promise.value = n === null ? '' : isoDate(Date.now() + n * 86400000); dChips.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === e.target)); dateText();
+    let exactMs = 0; // set by the minutes/hours chips: the first reminder goes out that long after the sale
+    const dChips = h('div', { class: 'quick' }, [['No date', null, 0], ['In 30 min', null, 30], ['In 1 hr', null, 60], ['In 2 hrs', null, 120], ['Tomorrow', 1, 0], ['In 3 days', 3, 0], ['In 1 week', 7, 0], ['In 2 weeks', 14, 0]].map(([l, n, m], i) => h('button', { type: 'button', class: 'chip' + (i === 0 ? ' on' : ''), onclick: (e) => {
+      exactMs = m * 60000; promise.value = n === null ? '' : isoDate(Date.now() + n * 86400000); dChips.querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === e.target)); dateText();
     } }, l)));
-    const dateText = () => { dateNote.textContent = promise.value ? 'They promise to pay on ' + dateStr(new Date(promise.value + 'T09:00:00').getTime()) + '. The first text goes out that day, then every ' + gapD + ' days until they pay.' : 'No date: the system texts them every ' + gapD + ' days until they pay.'; };
-    promise.addEventListener('input', () => { dChips.querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); dateText(); });
+    const dateText = () => { dateNote.textContent = exactMs ? 'The first text goes out ' + Math.round(exactMs / 60000) + ' minutes after the sale, then every ' + gapD + ' days until they pay.' : promise.value ? 'They promise to pay on ' + dateStr(new Date(promise.value + 'T09:00:00').getTime()) + '. The first text goes out that day, then every ' + gapD + ' days until they pay.' : 'No date: the system texts them every ' + gapD + ' days until they pay.'; };
+    promise.addEventListener('input', () => { exactMs = 0; dChips.querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); dateText(); });
     const credRow = h('div', { class: 'credrow', hidden: true }, h('b', {}, 'When will they pay?'), dChips, field('Or pick a date', promise), dateNote);
     const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value) + num(f.cheque.value) + num(f.bank.value), credit: num(f.credit.value) });
     const raw = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), cheque: num(f.cheque.value), bank: num(f.bank.value), credit: num(f.credit.value) });
@@ -325,7 +348,7 @@ export function render() {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
         const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
-        if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
+        if (v.credit > 0 && cust) await C.setPromise(cust.id, exactMs ? Date.now() + exactMs : promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null, !!exactMs);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
         cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; pendingCustomer = null; custRec = null; close(); drawCust(); drawCart(); search.value = ''; loadFrequent();

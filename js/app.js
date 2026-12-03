@@ -109,7 +109,7 @@ async function background() {
   }
   if (Sync.status().linked) import('./views/online.js').then((m) => m.watchOrders((n) => toast(n + ' new online order' + (n > 1 ? 's' : '') + ' (More > Online shop)', 5000)));
   const tick = async () => { try { await C.creditReminders(); await C.flushOutbox(); import('./views/online.js').then((m) => m.flushReceipts()).catch(() => {}); } catch (e) { console.warn(e); } };
-  tick(); setInterval(tick, 30 * 60 * 1000);
+  tick(); setInterval(tick, 5 * 60 * 1000);
 }
 
 // Callbacks used by the Android wrapper.

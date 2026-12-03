@@ -116,8 +116,13 @@ function payModal(d, box) {
 function dateModal(d, box) {
   const gap = Number(C.S.shop.credGap) || 2;
   const dt = inp({ type: 'date', value: d.promise ? isoDate(d.promise) : '' });
-  const save = async (ts) => { await C.setPromise(d.id, ts); close(); box.parentNode.parentNode.refresh(); };
-  const close = modal('When will they pay?', h('div', {}, dt, h('p', {}, 'With a date they get a text that day. With no date they get a text every ' + gap + ' days. Either way it repeats until they pay or you stop it.'),
+  const save = async (ts, exact = false) => { await C.setPromise(d.id, ts, exact); close(); box.parentNode.parentNode.refresh(); };
+  const soon = (ms) => save(Date.now() + ms, true);
+  const mins = inp({ type: 'number', inputmode: 'numeric', placeholder: 'or in how many minutes' });
+  const close = modal('When will they pay?', h('div', {},
+    h('b', {}, 'Text them soon'), h('div', { class: 'quick' }, [['30 min', 30], ['1 hr', 60], ['2 hrs', 120], ['4 hrs', 240]].map(([l, m]) => h('button', { type: 'button', class: 'chip', onclick: () => soon(m * 60000) }, 'In ' + l))),
+    h('div', { class: 'inrow' }, mins, h('button', { class: 'btn sm', onclick: () => { const m = num(mins.value); if (!(m > 0)) return toast('Type the minutes'); soon(m * 60000); } }, 'Set')),
+    h('hr'), h('b', {}, 'Or pick a day'), dt, h('p', {}, 'With a date they get a text that day. With no date they get a text every ' + gap + ' days. Either way it repeats until they pay or you stop it.'),
     h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => save(null) }, 'No date'), h('button', { class: 'btn', onclick: () => (dt.value ? save(new Date(dt.value + 'T09:00:00').getTime()) : save(null)) }, 'Save'))));
 }
 

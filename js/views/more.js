@@ -61,9 +61,11 @@ const KIND = { cash: 'cash', mpesa: 'M-Pesa', card: 'card', cheque: 'cheque', ba
 function editSaleModal(s, after) {
   const ins = s.items.map((it, k) => inp({ type: 'number', inputmode: 'decimal', value: it.price, disabled: C.returnedQty(s, k) > 0 }));
   const how = sel([['cash', 'Cash']], 'cash'); const info = h('div', { class: 'payinfo' });
+  const warns = s.items.map(() => h('small', { class: 'bad' }));
   const remember = inp({ type: 'checkbox', checked: !!s.customerId });
   const delta = () => { const sub = s.items.reduce((a, it, k) => a + it.qty * num(ins[k].value), 0); return Math.round((sub - Math.min(s.discount || 0, sub) - s.total) * 100) / 100; };
   const refresh = () => {
+    s.items.forEach((it, k) => { const v = num(ins[k].value); warns[k].textContent = it.cost > 0 && v < it.cost - 0.005 ? (C.can('stock') ? 'Loss of ' + money(it.cost - v) + ' each (cost ' + money(it.cost) + ')' : 'Below cost') : ''; });
     const d = delta(); const keep = how.value;
     const opts = d < 0 ? ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((k) => (s.pay[k] || 0) >= -d - 0.01).map((k) => [k, k === 'credit' ? 'Take it off what they owe' : 'Take it off the ' + KIND[k] + ' they paid'])
       : ['cash', 'mpesa'].map((k) => [k, 'They paid the extra in ' + KIND[k]]).concat(s.customerId ? [['credit', 'Add it to what they owe']] : []);
@@ -73,7 +75,7 @@ function editSaleModal(s, after) {
   };
   ins.forEach((i) => i.addEventListener('input', refresh));
   const close = modal('Fix prices on ' + s.no, h('div', {}, h('p', {}, 'Type the price that was agreed. Stock does not change.'),
-    ...s.items.map((it, k) => field(it.name + ' x' + it.qty + (C.returnedQty(s, k) > 0 ? ' (part returned, locked)' : '') + ' \u00B7 was ' + money(it.price), ins[k])),
+    ...s.items.map((it, k) => h('div', {}, field(it.name + ' x' + it.qty + (C.returnedQty(s, k) > 0 ? ' (part returned, locked)' : '') + ' \u00B7 was ' + money(it.price), ins[k]), warns[k])),
     info, field('What happens to the difference?', how),
     s.customerId ? h('label', { class: 'chk' }, remember, h('span', {}, 'Remember these prices for this customer')) : null,
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {

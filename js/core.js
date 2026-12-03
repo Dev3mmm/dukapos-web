@@ -429,8 +429,9 @@ export async function debtors() {
   for (const c of cs) { const b = await customerBalance(c.id); if (b > 0.5) out.push({ ...c, balance: b, by: await lastCreditBy(c.id) }); }
   return out.sort((a, b) => (a.promise || 9e15) - (b.promise || 9e15));
 }
-export async function setPromise(cid, ts) {
-  const c = await db.get('customers', cid); c.promise = ts || null; c.nagCount = 0; c.lastNag = 0; await db.put('customers', c);
+// exact = the first text goes out at that moment ("in 30 minutes"), not at 9:00 on that day.
+export async function setPromise(cid, ts, exact = false) {
+  const c = await db.get('customers', cid); c.promise = ts || null; c.promiseExact = !!(ts && exact); c.nagCount = 0; c.lastNag = 0; await db.put('customers', c);
 }
 export async function creditPayment(cid, amount, mode, ref = '') {
   amount = num(amount); if (amount <= 0) throw new Error('Amount must be above 0');
@@ -728,9 +729,9 @@ export function creditSchedule(c) {
   const gapD = num(state.shop.credGap) || 2; const gap = gapMs(); const now = Date.now();
   const overdue = !!(c.promise && c.promise < now);
   if (c.remindersOff) return { text: c.stoppedBy === 'customer' ? 'texts stopped (customer replied STOP)' : 'texts stopped', overdue, next: 0 };
-  const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || now) + gap;
+  const first = c.promise ? (c.promiseExact ? c.promise : startOfDay(c.promise)) : (c.creditAt || c.created || now) + gap;
   const next = Math.max(first, c.lastNag ? c.lastNag + gap : 0);
-  const base = c.promise ? 'will pay ' + dateStr(c.promise) : 'no date, texting every ' + gapD + ' day' + (gapD > 1 ? 's' : '');
+  const base = c.promise ? (c.promiseExact ? 'text at ' + timeStr(c.promise) + (startOfDay(c.promise) === startOfDay(now) ? '' : ' ' + dateStr(c.promise)) : 'will pay ' + dateStr(c.promise)) : 'no date, texting every ' + gapD + ' day' + (gapD > 1 ? 's' : '');
   return { text: base + ' · next text ' + (next <= now ? 'today' : dateStr(next)), overdue, next };
 }
 // Unpaid credit sales, oldest first. Repayments are applied to the oldest first.
@@ -752,7 +753,7 @@ export function creditText(c, balance, lines = []) {
   const sh = (ts) => new Date(ts).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
   const last = lines.slice(-3);
   const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 3 ? ' and ' + (lines.length - 3) + ' earlier' : '') + '.' : '';
-  const due = c.promise ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
+  const due = c.promise && !c.promiseExact ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
   const how = payInfoText() ? ' Please pay ' + payInfoText() + '.' : ' Please pay by M-Pesa or visit us.';
   return 'Hello' + nm + ', this is ' + state.shop.name + '.' + detail + ' Total owed ' + ksh(balance) + '.' + due + how + ' Reply STOP to stop these reminders.';
 }
@@ -768,7 +769,7 @@ export async function setRemindersOff(cid, off, by = 'owner') {
 export const credHour = () => { const h = Number(state.shop.credHour); return h >= 0 && h <= 23 && state.shop.credHour !== '' && state.shop.credHour != null ? h : 10; };
 const isDue = (c, at, gap) => {
   if (c.remindersOff || c.optOutCredit || (c.nagCount || 0) >= 20) return false;
-  const first = c.promise ? startOfDay(c.promise) : (c.creditAt || c.created || at) + gap;
+  const first = c.promise ? (c.promiseExact ? c.promise : startOfDay(c.promise)) : (c.creditAt || c.created || at) + gap;
   if (at < first) return false;
   return !(c.lastNag && at - c.lastNag < gap - 3600000);
 };
