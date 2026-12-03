@@ -295,3 +295,23 @@ main{overflow-x:hidden}
 .pertabs{display:grid;grid-template-columns:repeat(4,1fr);gap:.3em;background:#e9eeeb;border-radius:12px;padding:.25em;margin-bottom:.4em}
 .pertab{border:0;background:none;border-radius:9px;padding:.45em .2em;font-weight:600;color:var(--mut);cursor:pointer}
 .pertab.on{background:#fff;color:var(--g);box-shadow:0 1px 4px rgba(20,40,30,.15)}
+
+/* Opening screen: gentle fades, no flashing */
+.splash{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#f4faf6,#e3f1e8);transition:opacity .35s;cursor:pointer}
+.splash.out{opacity:0}
+.sp-scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5em;padding:1.5em;text-align:center;opacity:0}
+.sp1{animation:spA 2.3s ease both}.sp2{animation:spB 2.7s ease 2.2s both}
+.sp-logo{width:96px;height:96px;object-fit:contain;border-radius:22px;background:#fff;box-shadow:0 8px 28px rgba(10,122,75,.18);animation:spPop .9s ease both}
+.sp-name{font-size:1.6em;font-weight:700;color:var(--gd);letter-spacing:.01em;animation:spUp .9s ease .25s both}
+.sp-sub{color:var(--mut);animation:spUp .9s ease .5s both}
+.sp-tag{color:var(--mut);letter-spacing:.08em;text-transform:uppercase;font-size:.72em}
+.sp-brand{font-size:1.5em;color:var(--g)}
+.sp-ad{max-width:21em;margin:.2em 0;font-size:1.05em;line-height:1.45;color:var(--ink)}
+.sp-dm{margin-top:.6em;background:#fff;border:1px solid #cfe5d8;border-radius:99px;padding:.4em 1em;color:var(--gd);font-weight:600}
+.sp-skip{position:absolute;bottom:calc(1.2em + env(safe-area-inset-bottom));left:0;right:0;text-align:center;opacity:.7}
+@keyframes spA{0%{opacity:0}20%{opacity:1}82%{opacity:1}100%{opacity:0}}
+@keyframes spB{0%{opacity:0;transform:translateY(8px)}18%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+@keyframes spPop{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}
+@keyframes spUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.login-logo{width:84px;height:84px;object-fit:contain;border-radius:20px;background:#fff;margin:0 auto;box-shadow:0 6px 20px rgba(10,122,75,.15);animation:spPop .6s ease both}
+.login h1{font-size:1.5em;margin:.1em 0;color:var(--gd)}

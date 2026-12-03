@@ -64,12 +64,26 @@ function brandBits() { return [h('img', { src: C.S.shop.logo || 'icons/icon-192.
 // Changing the shop name or logo in Settings updates the top bar at once, no reload.
 addEventListener('shopchanged', () => { applyTheme(C.S.shop.theme); document.title = C.S.shop.name; const b = document.getElementById('brand'); if (b) b.replaceChildren(...brandBits().filter(Boolean)); const l = document.querySelector('.login h1'); if (l) l.textContent = C.S.shop.name; });
 
+// Opening screen, once per launch: shop logo and name, then a short Mtandao Konnect note, then the PIN screen. Soft fades only, tap to skip.
+function splash() {
+  return new Promise((res) => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return res();
+    const s = h('div', { class: 'splash' },
+      h('div', { class: 'sp-scene sp1' }, h('img', { class: 'sp-logo', src: C.S.shop.logo || 'icons/icon-192.png', alt: '' }), h('div', { class: 'sp-name' }, C.S.shop.name), h('small', { class: 'sp-sub' }, 'Welcome')),
+      h('div', { class: 'sp-scene sp2' }, h('small', { class: 'sp-tag' }, 'A note from'), h('b', { class: 'sp-brand' }, 'Mtandao Konnect'),
+        h('p', { class: 'sp-ad' }, 'We build any type of custom software and website for your business.'), h('p', { class: 'sp-ad' }, 'DM us to get your business online.'), h('div', { class: 'sp-dm' }, 'WhatsApp 0748 440 645')),
+      h('small', { class: 'sp-skip' }, 'Tap to continue'));
+    const done = () => { if (!s.isConnected) return; s.classList.add('out'); setTimeout(() => { s.remove(); res(); }, 350); };
+    s.addEventListener('click', done); document.body.append(s); setTimeout(done, 5000);
+  });
+}
+
 function loginScreen() {
   const pin = inp({ type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'Enter PIN', class: 'pin' });
   const msg = h('div', { class: 'bad' });
   const ok = () => { const r = C.login(pin.value); if (!r) { msg.textContent = 'Wrong PIN'; pin.value = ''; return; } start(); };
   pin.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
-  app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, C.S.shop.name), h('p', {}, t('Enter your PIN to start')), pin, h('button', { class: 'btn big-btn', onclick: ok }, t('Open')), msg));
+  app.replaceChildren(h('div', { class: 'login' }, h('img', { class: 'login-logo', src: C.S.shop.logo || 'icons/icon-192.png', alt: '' }), h('h1', {}, C.S.shop.name), h('p', {}, t('Enter your PIN to start')), pin, h('button', { class: 'btn big-btn', onclick: ok }, t('Open')), msg));
   pin.focus();
 }
 
@@ -124,5 +138,6 @@ window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, t
   // A seller who opens the invite link on the hub's address joins the hub by itself, then signs in with their PIN.
   const jm = /^#join=([A-Za-z0-9]+)/.exec(location.hash);
   if (jm) { try { await Sync.load(); const o = await Sync.hubOrigin(); if (o) { await Sync.joinHub(o, jm[1].toUpperCase()); history.replaceState(null, '', location.pathname); location.reload(); return; } } catch (e) { console.warn(e); } }
+  await splash();
   if (!C.S.shop.ownerPin && !C.S.shop.cashierPin && !C.S.staff.length) { C.login(''); start(); } else loginScreen();
 })();
