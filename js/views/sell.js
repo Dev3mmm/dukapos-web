@@ -7,12 +7,14 @@ import { receiptBytes, toBase64, logoRaster } from '../escpos.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 import { saveQuoteDialog, warrantyCheck } from './quotes.js';
+import { pickCustomer, attachSuggest } from './custpick.js';
 
 let cart = [];
 let discount = 0;
 let pendingCustomer = null;
 let level = 'retail'; // price list for this sale: retail or trade (garages and mechanics)
 let fromQuote = null;
+let custRec = null; // regular customer picked for this sale: their special prices apply
 let orderRef = ''; // set while an online or website order is in the cart
 export function loadQuote(q) {
   cart = q.items.map((i) => ({ ...i })); discount = q.discount || 0; level = q.level === 'trade' ? 'trade' : 'retail'; pendingCustomer = q.phone ? { phone: q.phone, name: q.name || '' } : null; fromQuote = q.id;
@@ -42,7 +44,7 @@ export function render() {
     lastAdded.push({ pid: p.id, qty, mult }); if (lastAdded.length > 30) lastAdded.shift();
     const line = cart.find((l) => l.pid === p.id && (l.mult || 1) === mult);
     if (line) line.qty = Math.round((line.qty + qty) * 1000) / 1000;
-    else cart.push({ pid: p.id, name: o.name || p.name, price: o.price != null ? o.price : C.priceOf(p, level), cost: (p.cost || 0) * mult, qty, unit: o.unit || p.unit, vat: p.vat || 'B', ...(mult !== 1 ? { mult } : {}), ...(p.warrantyMonths > 0 ? { warranty: p.warrantyMonths } : {}) });
+    else cart.push({ pid: p.id, name: o.name || p.name, price: o.price != null ? o.price : (C.specialPrice(custRec, p.id) ?? C.priceOf(p, level)), cost: (p.cost || 0) * mult, ...(o.price == null && C.specialPrice(custRec, p.id) ? { sp: true } : {}), qty, unit: o.unit || p.unit, vat: p.vat || 'B', ...(mult !== 1 ? { mult } : {}), ...(p.warrantyMonths > 0 ? { warranty: p.warrantyMonths } : {}) });
     drawCart();
   };
   // Items sold by weight/length, or also as a pack (cement bag, carton): ask how much before adding.
@@ -154,8 +156,26 @@ export function render() {
 
   // Switching the price list re-prices the lines (except ones whose price was typed by hand, and packs).
   function setLevel(l) {
-    level = l; for (const ln of cart) { if (!ln.pid || ln.manual || (ln.mult || 1) > 1) continue; const p = C.S.byId.get(ln.pid); if (p) ln.price = C.priceOf(p, level); }
+    level = l; for (const ln of cart) { if (!ln.pid || ln.manual || (ln.mult || 1) > 1) continue; const p = C.S.byId.get(ln.pid); if (p) ln.price = C.specialPrice(custRec, p.id) ?? C.priceOf(p, level); }
     drawCart(); showResults();
+  }
+  const custBar = h('div', { class: 'custbar' });
+  function drawCust() {
+    const n = custRec ? Object.keys(custRec.prices || {}).length : 0;
+    custBar.replaceChildren(h('button', { class: 'custbtn' + (custRec ? ' on' : ''), onclick: () => pickCustomer(setCust) },
+      h('b', {}, custRec ? (custRec.name || showPhone(custRec.phone)) : 'Walk-in customer'),
+      h('small', {}, custRec ? showPhone(custRec.phone) + (n ? ' \u00B7 ' + n + ' special price' + (n > 1 ? 's' : '') : ' \u00B7 no special prices yet') : 'Tap to choose a regular customer. Their special prices apply.')),
+      custRec ? h('button', { class: 'btn sm ghost', onclick: () => setCust(null) }, 'Clear') : null);
+  }
+  // Choosing a customer re-prices the cart with their special prices; clearing puts normal prices back.
+  function setCust(c) {
+    custRec = c; pendingCustomer = c ? { phone: c.phone, name: c.name || '' } : null;
+    for (const ln of cart) {
+      if (!ln.pid || (ln.mult || 1) > 1 || (ln.manual && !ln.sp)) continue;
+      const p = C.S.byId.get(ln.pid); if (!p) continue; const sp = C.specialPrice(c, p.id);
+      if (sp != null) { ln.price = sp; ln.sp = true; } else if (ln.sp) { ln.price = C.priceOf(p, level); ln.sp = false; }
+    }
+    drawCust(); drawCart();
   }
   function drawCart() {
     const tot = C.cartTotals(cart, discount);
@@ -163,7 +183,13 @@ export function render() {
     cartBox.replaceChildren(
       cart.length ? h('div', { class: 'lines' }, cart.map((l, idx) => h('div', { class: 'line' },
         h('div', { class: 'ln-name' }, h('b', {}, l.name), l.warranty ? inp({ class: 'serial', placeholder: 'Serial no. (' + l.warranty + ' month warranty)', value: l.serial || '', onchange: (e) => { l.serial = e.target.value.trim(); } }) : null,
-          C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: (e) => { l.price = num(e.target.value); l.manual = true; drawCart(); } }) : h('small', {}, money(l.price))),
+          C.can('price') ? inp({ class: 'price-in', type: 'number', inputmode: 'decimal', value: l.price, onchange: async (e) => {
+            l.price = num(e.target.value); l.manual = true; l.sp = false; drawCart();
+            const p = custRec && l.pid && (l.mult || 1) === 1 ? C.S.byId.get(l.pid) : null;
+            if (p && l.price > 0 && Math.abs(C.priceOf(p, level) - l.price) > 0.5 && C.specialPrice(custRec, p.id) !== l.price && await confirmBox('Always sell ' + l.name + ' to ' + (custRec.name || showPhone(custRec.phone)) + ' at ' + money(l.price) + '?', 'Yes, remember')) {
+              custRec = await C.setSpecialPrice(custRec.id, p.id, l.price); l.manual = false; l.sp = true; drawCust(); toast('Saved. ' + l.name + ' is ' + money(l.price) + ' for them from now on.');
+            }
+          } }) : h('small', {}, money(l.price))),
         h('div', { class: 'qty' },
           h('button', { onclick: () => { l.qty = Math.max(0, l.qty - 1); if (!l.qty) cart.splice(idx, 1); drawCart(); } }, '−'),
           inp({ type: 'number', inputmode: 'decimal', value: l.qty, onchange: (e) => { l.qty = num(e.target.value); if (l.qty <= 0) cart.splice(idx, 1); drawCart(); } }),
@@ -180,7 +206,7 @@ export function render() {
         cart.length ? h('button', { class: 'link', onclick: () => saveQuoteDialog(cart, discount, level) }, 'Quote / invoice') : null,
         h('button', { class: 'link', onclick: () => warrantyCheck() }, 'Warranty check'),
         h('button', { class: 'link', onclick: () => customItem() }, t('+ custom item')),
-        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; drawCart(); } }, t('Clear')) : null));
+        cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; custRec = null; pendingCustomer = null; drawCust(); drawCart(); } }, t('Clear')) : null));
     bar.replaceChildren(h('div', {}, h('small', {}, cart.reduce((a, l) => a + l.qty, 0) + ' items'), h('b', { class: 'big' }, money(tot.total))),
       h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, t('Charge')));
   }
@@ -236,6 +262,7 @@ export function render() {
       refresh();
     });
     const un = await C.unmatchedMpesa();
+    const sugg = attachSuggest(phone, cname, await C.allCustomers());
     const matching = un.filter((m) => Math.abs(m.amount - tot.total) < 0.5 || (num(f.mpesa.value) && m.amount === num(f.mpesa.value)));
     if (un.length) mp.append(h('small', {}, 'M-Pesa received lately (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { all('mpesa'); f.mpesa.value = Math.min(m.amount, tot.total); f.cash.value = tot.total - num(f.mpesa.value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, m.name.split(' ')[0] + ' ' + money(m.amount))));
     refresh();
@@ -301,7 +328,7 @@ export function render() {
         if (v.credit > 0 && cust) await C.setPromise(cust.id, promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
-        cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; pendingCustomer = null; close(); drawCart(); search.value = ''; loadFrequent();
+        cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; pendingCustomer = null; custRec = null; close(); drawCust(); drawCart(); search.value = ''; loadFrequent();
         if (low.length) toast('Low stock: ' + low.map((p) => p.name).join(', '), 5000);
         if (fromQuote) { C.markQuote(fromQuote, sale.no); fromQuote = null; }
         C.queueReceipt(sale, bal).then(() => import('./online.js')).then((m) => m.flushReceipts()).catch(() => {});
@@ -319,7 +346,8 @@ export function render() {
       tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,
       h('hr'),
       h('div', { class: 'cust' }, h('b', {}, t('Customer (optional, for receipt)')),
-        h('div', { class: 'grid2' }, field(t('Phone'), phone), field(t('Name'), cname)),
+        h('div', { class: 'grid2' }, field(t('Phone'), phone), field(t('Name'), cname)), sugg,
+        h('button', { type: 'button', class: 'link', onclick: () => pickCustomer((c) => { phone.value = showPhone(c.phone); cname.value = c.name || ''; phone.dispatchEvent(new Event('input')); cname.dispatchEvent(new Event('input')); }) }, 'Search all saved customers'),
         h('label', { class: 'chk' }, rcpt, h('span', {}, t('Send receipt by SMS'))),
         h('label', { class: 'chk' }, offers, h('span', {}, t('Customer agrees to get offers and restock alerts')))),
       go));
@@ -327,8 +355,8 @@ export function render() {
 
   root.append(
     h('div', { class: 'sell-top' }, search, h('button', { class: 'btn scanbtn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan'))),
-    h('div', { class: 'sell-grid' }, h('div', {}, catBar, results), cartBox), bar);
-  drawCats(); showResults(); drawCart(); loadFrequent();
+    custBar, h('div', { class: 'sell-grid' }, h('div', {}, catBar, results), cartBox), bar);
+  drawCats(); showResults(); drawCust(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
   return root;
 }

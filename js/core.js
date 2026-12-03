@@ -390,12 +390,29 @@ export async function upsertCustomer({ phone, name, receipts, offers }) {
   await db.put('customers', c);
   return c;
 }
+export async function allCustomers() { return db.all('customers'); }
+// Special prices: what this regular customer pays for a product, kept on the customer (prices[productId]).
+export function specialPrice(c, pid) { const v = c && c.prices ? c.prices[pid] : 0; return v > 0 ? v : null; }
+export async function setSpecialPrice(cid, pid, price) {
+  const c = await db.get('customers', cid); c.prices = { ...(c.prices || {}) };
+  if (num(price) > 0) c.prices[pid] = num(price); else delete c.prices[pid];
+  await db.put('customers', c); return c;
+}
+// Money someone already owed before the till was used, or a debt written down by hand. Lives on the customer as opening[].
+export async function addOpeningDebt(cid, amount, note = '') {
+  amount = num(amount); if (amount <= 0) throw new Error('Type how much they owe');
+  const owedBefore = await customerBalance(cid);
+  const c = await db.get('customers', cid); c.opening = [...(c.opening || []), { ts: Date.now(), amount, note: String(note || '').trim() }];
+  if (owedBefore <= 0.5 || !c.creditAt) { c.creditAt = Date.now(); c.lastNag = 0; c.nagCount = 0; c.promise = null; if (c.stoppedBy !== 'customer') { c.remindersOff = false; c.stoppedBy = ''; } }
+  await db.put('customers', c); return c;
+}
 export async function customerBalance(cid) {
+  const cu = await db.get('customers', cid); const opening = ((cu && cu.opening) || []).reduce((a, o) => a + o.amount, 0);
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided);
   const pays = await db.byIndex('payments', 'customerId', cid);
   const owed = sales.reduce((a, s) => a + (s.pay.credit || 0), 0);
   const taken = sales.reduce((a, s) => a + (s.returns || []).filter((r) => r.mode === 'credit').reduce((b, r) => b + r.amount, 0), 0);
-  return owed - taken - pays.reduce((a, p) => a + p.amount, 0);
+  return opening + owed - taken - pays.reduce((a, p) => a + p.amount, 0);
 }
 // Who gave this customer credit last, and the full credit story (sales on credit and payments) for the owner.
 async function lastCreditBy(cid) {
@@ -404,8 +421,8 @@ async function lastCreditBy(cid) {
 }
 export async function creditStory(cid) {
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0);
-  const pays = await db.byIndex('payments', 'customerId', cid);
-  return [...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
+  const pays = await db.byIndex('payments', 'customerId', cid); const cu = await db.get('customers', cid);
+  return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '' })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
 }
 export async function debtors() {
   const cs = await db.all('customers'); const out = [];
@@ -482,6 +499,22 @@ export async function voidSale(id, by = 'owner') {
     }
   });
   await loadProducts();
+}
+// The agreed price was not typed at the till: fix the prices on a finished sale. The difference is booked to one payment kind.
+export async function editSalePrices(id, prices, mode, by = 'owner') {
+  const s = await db.get('sales', id); if (!s || s.voided) throw new Error('This sale is returned, it cannot be edited');
+  const was = s.items.map((i) => i.price);
+  const items = s.items.map((i, k) => { const np = prices[k] != null && prices[k] !== '' ? num(prices[k]) : i.price; if (np !== i.price && returnedQty(s, k) > 0) throw new Error(i.name + ' was partly returned, its price cannot change'); return { ...i, price: np }; });
+  const sub = items.reduce((a, i) => a + i.qty * i.price, 0); const disc = Math.min(s.discount || 0, sub); const total = sub - disc;
+  const delta = Math.round((total - s.total) * 100) / 100;
+  if (Math.abs(delta) < 0.5) throw new Error('No price changed');
+  const pay = { ...s.pay };
+  if (delta < 0) { if ((pay[mode] || 0) < -delta - 0.01) throw new Error('That payment is smaller than the difference'); pay[mode] = Math.round(((pay[mode] || 0) + delta) * 100) / 100; }
+  else { if (mode === 'credit' && !s.customerId) throw new Error('Credit needs a customer on the sale'); pay[mode] = (pay[mode] || 0) + delta; }
+  s.items = items; s.sub = sub; s.discount = disc; s.total = total; s.pay = pay; (s.edits = s.edits || []).push({ ts: Date.now(), by, was, delta, mode });
+  await db.atomic(['sales'], (h, stamp) => { h.sales.put(stamp(s)); });
+  await audit('sale-edit', s.no + ' prices changed, total ' + (delta < 0 ? '-' : '+') + ksh(Math.abs(delta)) + ' (' + mode + ')');
+  return s;
 }
 // Customer changed their mind about some items after paying: put them back in stock and record how the money was handled.
 export const returnedQty = (s, idx) => (s.returns || []).reduce((a, r) => a + r.items.filter((x) => x.i === idx).reduce((b, x) => b + x.qty, 0), 0);
@@ -702,7 +735,8 @@ export function creditSchedule(c) {
 }
 // Unpaid credit sales, oldest first. Repayments are applied to the oldest first.
 export async function creditLines(cid) {
-  const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0).sort((a, b) => a.ts - b.ts);
+  const cu = await db.get('customers', cid);
+  const sales = [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, pay: { credit: o.amount }, total: o.amount, items: [{ name: o.note || 'Earlier balance', qty: 1 }] })), ...(await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0)].sort((a, b) => a.ts - b.ts);
   let repaid = (await db.byIndex('payments', 'customerId', cid)).reduce((a, p) => a + p.amount, 0);
   const out = [];
   for (const s of sales) {

@@ -264,3 +264,22 @@ input.qf{width:4.6em;min-height:34px;padding:.2em .3em;text-align:right;flex:non
 .prd.fam{background:var(--g2);border-color:var(--g2)}.prd.fam .pd-add{background:var(--gd)}
 .showmore{align-self:center;margin:.3em 0}
 @media(min-width:900px){.plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}.plist .tiles-head,.plist .showmore,.plist .empty{grid-column:1/-1}}
+
+/* Sell: customer bar, saved-customer suggestions */
+.custbar{display:flex;gap:.5em;align-items:center}
+.custbtn{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;background:#fff;border:1.5px dashed var(--line);border-radius:14px;padding:.45em .8em;cursor:pointer}
+.custbtn small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-size:.76em}
+.custbtn.on{border:1.5px solid var(--g);background:var(--g2)}
+.sugg{display:flex;flex-wrap:wrap;gap:.35em;align-items:center;margin:.2em 0 .4em}
+
+/* Sell cart: every line fits the phone width, nothing to swipe */
+.sell-grid>*{min-width:0}
+main{overflow-x:hidden}
+.line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"name name rm" "qty . tot";gap:.4em .5em;align-items:center;padding:.55em 0}
+.line .ln-name{grid-area:name;flex-direction:row;flex-wrap:wrap;align-items:center;gap:.2em .6em}
+.line .ln-name b{flex:1 1 100%;font-size:.95em;line-height:1.25}
+.line .ln-name .price-in{max-width:120px;min-height:34px}
+.line .qty{grid-area:qty;font-size:1em;color:var(--ink);white-space:normal}
+.line .ln-total{grid-area:tot;font-size:1.05em}
+.line .rm{grid-area:rm;align-self:start}
+.cart{padding:.4em .7em}

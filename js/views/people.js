@@ -5,6 +5,7 @@ import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoD
 import { modal, field, inp, sel, subtabs, confirmBox } from '../ui.js';
 import { supplierForm } from './suppliers.js';
 import { quotesPanel } from './quotes.js';
+import { pickCustomer, attachSuggest } from './custpick.js';
 
 export function render(start) {
   return subtabs([
@@ -27,6 +28,7 @@ async function creditPanel() {
       h('div', { class: 'row' },
         h('button', { class: 'btn sm', onclick: async () => { await C.creditPayment(d.id, m.amount, 'mpesa', m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); toast('Payment recorded'); box.parentNode.parentNode.refresh(); } }, 'Yes'),
         h('button', { class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'No')))),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => debtModal(box) }, '+ Add someone who owes you')),
     h('div', { class: 'statline' }, h('span', {}, ds.length + ' owing'), h('b', {}, 'Total owed ' + money(total))),
     ds.length ? ds.map((d) => { const sch = C.creditSchedule(d); return h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + ' · ' + sch.text + (d.by ? ' · given by ' + d.by : ''))),
@@ -41,6 +43,21 @@ async function creditPanel() {
           await C.setRemindersOff(d.id, !d.remindersOff, 'owner'); box.parentNode.parentNode.refresh();
         } }, d.remindersOff ? 'Resume texts' : 'Stop texts'))); }) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
   return box;
+}
+// Write down a debt by hand: old balances from before the till, or goods given on credit that were not rung up here.
+async function debtModal(box) {
+  const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }); const nm = inp({ placeholder: 'Name' });
+  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much they owe' }); const note = inp({ placeholder: 'What for, e.g. 2 brake pads, old balance' }); const due = inp({ type: 'date' });
+  const sugg = attachSuggest(ph, nm, await C.allCustomers());
+  const close = modal('Someone owes you', h('div', {},
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
+    h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg,
+    field('Amount they owe (KSh)', amt), field('For (optional)', note), field('They will pay on (optional)', due),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
+      const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); await C.addOpeningDebt(c.id, amt.value, note.value);
+      if (due.value) await C.setPromise(c.id, new Date(due.value + 'T09:00:00').getTime());
+      close(); toast('Saved. ' + (c.name || showPhone(c.phone)) + ' now owes ' + money(await C.customerBalance(c.id))); box.parentNode.parentNode.refresh();
+    } catch (e) { toast(e.message); } } }, 'Save'))));
 }
 // ---------- people the shop owes (suppliers and others): the mirror of the credit book ----------
 async function owePanel() {
@@ -126,6 +143,9 @@ async function customersPanel() {
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm ghost', onclick: async () => { c.optOut = !c.optOut; c.offers = !c.optOut && c.offers; await db.put('customers', c); close(); list.parentNode.parentNode.refresh(); } }, c.optOut ? 'Allow offers again' : 'Stop offers'),
         h('button', { class: 'btn sm ghost', onclick: async () => { const nm = inp({ value: c.name || '' }); const c2 = modal(t('Name'), h('div', {}, nm, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { c.name = nm.value; await db.put('customers', c); c2(); close(); list.parentNode.parentNode.refresh(); } }, t('Save'))))); } }, 'Rename')),
+      Object.keys(c.prices || {}).length ? h('div', { class: 'retlist' }, h('b', {}, 'Special prices'), Object.entries(c.prices).map(([pid, pr]) => { const pd = C.S.byId.get(Number(pid)) || C.S.byId.get(pid);
+        return h('div', { class: 'retrow' }, h('span', {}, (pd ? pd.name : 'Removed product') + ' \u00B7 ' + money(pr) + (pd ? ' (normal ' + money(pd.price) + ')' : '')),
+          h('button', { class: 'btn sm ghost danger', onclick: async () => { await C.setSpecialPrice(c.id, pid, 0); close(); list.parentNode.parentNode.refresh(); } }, 'Remove')); })) : null,
       ss.length ? ss.map((s) => h('div', { class: 'rl' }, h('span', {}, dateStr(s.ts) + ' · ' + s.items.map((i) => i.name).join(', ').slice(0, 60)), h('b', {}, money(s.total)))) : h('div', { class: 'empty' }, 'No purchases yet.')), { wide: true });
   }
   const s = inp({ class: 'search', placeholder: 'Search name or phone', oninput: (e) => draw(e.target.value) });
