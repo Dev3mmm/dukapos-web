@@ -422,7 +422,7 @@ async function lastCreditBy(cid) {
 export async function creditStory(cid) {
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0);
   const pays = await db.byIndex('payments', 'customerId', cid); const cu = await db.get('customers', cid);
-  return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '' })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
+  return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '' })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no, id: s.id })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
 }
 export async function debtors() {
   const cs = await db.all('customers'); const out = [];

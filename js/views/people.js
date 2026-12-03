@@ -35,7 +35,7 @@ async function creditPanel() {
       h('div', { class: 'pnum' }, h('b', { class: sch.overdue ? 'bad' : '' }, money(d.balance))),
       h('div', { class: 'pact' },
         h('button', { class: 'btn sm', onclick: () => payModal(d, box) }, t('Got paid')),
-        h('button', { class: 'btn sm ghost', onclick: () => story(d) }, 'Details'),
+        h('button', { class: 'btn sm ghost', onclick: () => story(d, box) }, 'Details'),
         h('button', { class: 'btn sm ghost', onclick: () => dateModal(d, box) }, t('Date')),
         h('button', { class: 'btn sm ghost', onclick: async () => { await C.sendCreditReminder(d); C.flushOutbox(); toast('Reminder queued'); box.parentNode.parentNode.refresh(); } }, t('Remind')),
         h('button', { class: 'btn sm ghost' + (d.remindersOff ? '' : ' danger'), onclick: async () => {
@@ -103,10 +103,11 @@ function oweStory(s, box) {
   close = modal(s.name, body, { onClose: () => refreshOwe(box) }); draw();
 }
 
-async function story(d) {
-  const ev = await C.creditStory(d.id);
-  modal((d.name || showPhone(d.phone)) + ' owes ' + money(d.balance), h('div', {}, ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'credit' ? 'Took on credit' + (e.no ? ' · ' + e.no : '') : 'Paid (' + e.by + ')'),
-    h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.kind === 'credit' ? ' · given by ' + e.by + ' · ' + e.text.slice(0, 80) : e.text ? ' · ' + e.text : ''))), h('div', { class: 'pnum' }, h('b', { class: e.kind === 'credit' ? 'bad' : 'ok' }, (e.kind === 'credit' ? '+' : '-') + money(e.amount))))) : h('div', { class: 'empty' }, 'Nothing recorded')));
+async function story(d, box) {
+  const ev = await C.creditStory(d.id); let close;
+  close = modal((d.name || showPhone(d.phone)) + ' owes ' + money(d.balance), h('div', {}, ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'credit' ? 'Took on credit' + (e.no ? ' · ' + e.no : '') : 'Paid (' + e.by + ')'),
+    h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.kind === 'credit' ? ' · given by ' + e.by + ' · ' + e.text.slice(0, 80) : e.text ? ' · ' + e.text : ''))), h('div', { class: 'pnum' }, h('b', { class: e.kind === 'credit' ? 'bad' : 'ok' }, (e.kind === 'credit' ? '+' : '-') + money(e.amount))),
+    e.kind === 'credit' && e.id ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { const sale = await db.get('sales', e.id); if (!sale) return toast('Sale not found'); (await import('./more.js')).editSaleModal(sale, () => { close(); box.parentNode.parentNode.refresh(); }); } }, 'Fix price')) : null)) : h('div', { class: 'empty' }, 'Nothing recorded')));
 }
 function payModal(d, box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')], ['cheque', 'Cheque'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number / bank reference (optional)' });

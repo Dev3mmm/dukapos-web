@@ -58,7 +58,7 @@ async function returnLine(s, idx, left, owes, after) {
     } }, 'Return item'))));
 }
 const KIND = { cash: 'cash', mpesa: 'M-Pesa', card: 'card', cheque: 'cheque', bank: 'bank transfer', credit: 'what they owe' };
-function editSaleModal(s, after) {
+export function editSaleModal(s, after) {
   const ins = s.items.map((it, k) => inp({ type: 'number', inputmode: 'decimal', value: it.price, disabled: C.returnedQty(s, k) > 0 }));
   const how = sel([['cash', 'Cash']], 'cash'); const info = h('div', { class: 'payinfo' });
   const warns = s.items.map(() => h('small', { class: 'bad' }));
@@ -69,7 +69,8 @@ function editSaleModal(s, after) {
     const d = delta(); const keep = how.value;
     const opts = d < 0 ? ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((k) => (s.pay[k] || 0) >= -d - 0.01).map((k) => [k, k === 'credit' ? 'Take it off what they owe' : 'Take it off the ' + KIND[k] + ' they paid'])
       : ['cash', 'mpesa'].map((k) => [k, 'They paid the extra in ' + KIND[k]]).concat(s.customerId ? [['credit', 'Add it to what they owe']] : []);
-    how.replaceChildren(...opts.map(([v, l]) => h('option', { value: v }, l))); if (opts.some(([v]) => v === keep)) how.value = keep;
+    if (s.pay.credit > 0) opts.sort((a, b) => (b[0] === 'credit') - (a[0] === 'credit'));
+    how.replaceChildren(...opts.map(([v, l]) => h('option', { value: v }, l))); how.value = opts.some(([v]) => v === keep) && keep !== 'cash' ? keep : opts.length ? opts[0][0] : 'cash';
     info.replaceChildren(Math.abs(d) < 0.5 ? h('span', {}, 'Change a price above.') : h('b', { class: d < 0 ? 'ok' : 'bad' }, 'New total ' + money(s.total + d) + ' (' + (d < 0 ? 'customer pays ' + money(-d) + ' less' : 'customer pays ' + money(d) + ' more') + ')'));
     how.parentNode && (how.parentNode.hidden = Math.abs(d) < 0.5);
   };
