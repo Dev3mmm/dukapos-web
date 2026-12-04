@@ -18,6 +18,16 @@ export function field(label, input, hint) {
 export const inp = (attrs = {}) => h('input', { autocomplete: 'off', ...attrs });
 export const sel = (opts, value, attrs = {}) => h('select', attrs, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
 
+// A product dropdown with a search box above it: typing narrows the options so nobody scrolls a long list.
+// Returns { select, box }; put box in the form, read select.value.
+export function productSelect(products, label = (p) => p.name, findFn) {
+  const select = h('select', {}); const note = h('small', {});
+  const fill = (list) => { const keep = select.value; select.replaceChildren(...list.map((p) => h('option', { value: p.id, selected: p.id === keep }, label(p)))); note.textContent = list.length ? '' : 'No product matches'; };
+  fill(products);
+  const search = inp({ class: 'search', placeholder: 'Search product (name, part no, barcode)', oninput: () => { const w = search.value.trim(); fill(w && findFn ? findFn(w) : products); } });
+  return { select, box: h('div', {}, search, select, note) };
+}
+
 // Sub-tabs that keep every panel in one screen. panels = [[key, label, renderFn]]
 export function subtabs(panels, start) {
   const body = h('div', { class: 'subbody' });

@@ -13,6 +13,7 @@ import { methodsCard } from './paymethods.js';
 import { cropLogo } from '../crop.js';
 import { PRESETS, applyTheme, safeColor, DEFAULT } from '../theme.js';
 import { onlinePanel } from './online.js';
+import { deliveriesPanel } from './deliveries.js';
 window.__esc = esc;
 
 export function render(start) {
@@ -20,6 +21,7 @@ export function render(start) {
     ['sales', t('Sales'), salesPanel],
     ['expenses', t('Expenses'), expensesPanel],
     ['messages', t('Messages'), messagesPanel],
+    ['deliveries', 'Deliveries', deliveriesPanel],
     ['outbox', t('SMS outbox'), outboxPanel],
   ];
   if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel], ['online', t('Online shop'), onlinePanel]);
@@ -266,6 +268,8 @@ function simBox() {
   return h('div', {},
     ok ? h('p', { class: 'ok' }, 'Permission to send texts: given') : h('div', {}, h('p', { class: 'bad' }, 'SMS permission is missing, so texts cannot be sent.'), h('button', { class: 'btn sm', onclick: () => ask('send') }, 'Give permission')),
     canRead ? h('p', { class: 'ok' }, 'Permission to read M-Pesa messages: given') : h('div', {}, h('p', { class: 'bad' }, 'The app cannot read M-Pesa messages yet, so payments will not be matched by themselves.'), h('button', { class: 'btn sm', onclick: () => ask('read') }, 'Allow reading M-Pesa messages'), h('button', { class: 'btn sm ghost', onclick: () => smsHelp() }, 'It does nothing? Open settings')),
+    B.batteryExempt ? (B.batteryExempt() ? h('p', { class: 'ok' }, 'Running in the background with the screen off: allowed') : h('div', {}, h('p', { class: 'bad' }, 'Android may stop the app when the phone sleeps. Then texts, the shop hub and M-Pesa matching stop.'), h('button', { class: 'btn sm', onclick: () => { B.askBatteryExempt(); } }, 'Let the app run in the background'))) : null,
+    B.notifAllowed && !B.notifAllowed() ? h('div', {}, h('p', { class: 'bad' }, 'Notifications are off, so you do not see the hub is running or the alerts.'), h('button', { class: 'btn sm', onclick: () => { B.askNotif(); setTimeout(() => { if (!B.notifAllowed()) B.openAppSettings(); }, 2500); } }, 'Allow notifications')) : null,
     printerBox(),
     sims.length > 1 ? field('Send texts from which SIM?', sel(sims.map((x) => [String(x.subId), 'SIM ' + x.slot + ' ' + x.name]), String((sims.find((x) => x.chosen) || sims[0]).subId), { onchange: (e) => { B.setSim(parseInt(e.target.value, 10)); toast('SIM saved'); } })) : null);
 }

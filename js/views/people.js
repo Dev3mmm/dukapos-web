@@ -1,8 +1,8 @@
 import * as C from '../core.js';
 import { t } from '../i18n.js';
 import * as db from '../db.js';
-import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate } from '../util.js';
-import { modal, field, inp, sel, subtabs, confirmBox } from '../ui.js';
+import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate, canPickContact, pickPhoneContact } from '../util.js';
+import { modal, field, inp, sel, subtabs, confirmBox, productSelect } from '../ui.js';
 import { supplierForm } from './suppliers.js';
 import { quotesPanel } from './quotes.js';
 import { pickCustomer, attachSuggest } from './custpick.js';
@@ -50,7 +50,7 @@ async function debtModal(box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much they owe' }); const note = inp({ placeholder: 'What for, e.g. 2 brake pads, old balance' }); const due = inp({ type: 'date' });
   const sugg = attachSuggest(ph, nm, await C.allCustomers());
   const close = modal('Someone owes you', h('div', {},
-    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
+    h('div', { class: 'row' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
     h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg,
     field('Amount they owe (KSh)', amt), field('For (optional)', note), field('They will pay on (optional)', due),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
@@ -164,8 +164,8 @@ async function waitPanel() {
   const by = new Map(); ws.forEach((w) => { (by.get(w.pid) || by.set(w.pid, []).get(w.pid)).push(w); });
   const box = h('div', {});
   const addDialog = () => {
-    const ps = C.S.products; const pid = sel(ps.map((p) => [p.id, p.name + ' (' + p.stock + ')']), ps[0] && ps[0].id); const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), nm = inp({ placeholder: 'Name (optional)' });
-    const close = modal('Customer wants an item that is out', h('div', {}, field('Item', pid), field(t('Phone'), ph), field(t('Name'), nm), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: pid.value, phone: ph.value, name: nm.value }); close(); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add'))));
+    const ps = C.S.products; const ps2 = productSelect(ps, (p) => p.name + ' (' + p.stock + ')', (w) => C.findProducts(w, 100)); const pid = ps2.select; const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), nm = inp({ placeholder: 'Name (optional)' });
+    const close = modal('Customer wants an item that is out', h('div', {}, field('Item', ps2.box), field(t('Phone'), ph), field(t('Name'), nm), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: pid.value, phone: ph.value, name: nm.value }); close(); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add'))));
   };
   add(box, h('div', { class: 'toolbar' }, h('b', {}, ws.length + ' waiting'), h('button', { class: 'btn', onclick: addDialog }, t('+ Add to waitlist'))),
     by.size ? [...by.entries()].map(([pid, arr]) => { const p = C.S.byId.get(pid); return h('div', { class: 'prow' },
@@ -178,9 +178,9 @@ async function waitPanel() {
 
 async function offersPanel() {
   const kind = sel([['all', 'Everyone who accepts offers'], ['bought', 'People who bought a product'], ['inactive', 'Not visited for a while'], ['top', 'Top 20 spenders']], 'all');
-  const prod = sel(C.S.products.map((p) => [p.id, p.name]), C.S.products[0] && C.S.products[0].id); const days = inp({ type: 'number', value: 30 });
+  const prodS = productSelect(C.S.products, (p) => p.name, (w) => C.findProducts(w, 100)); const prod = prodS.select; const days = inp({ type: 'number', value: 30 });
   const msg = h('textarea', { rows: 4, placeholder: 'Write your message', maxlength: 300 });
-  const prodF = field('Product', prod); const dayF = field('Days since last visit', days);
+  const prodF = field('Product', prodS.box); const dayF = field('Days since last visit', days);
   const prev = h('div', { class: 'payinfo' }); let aud = [];
   const upd = async () => { prodF.hidden = kind.value !== 'bought'; dayF.hidden = kind.value !== 'inactive'; aud = await C.audience({ kind: kind.value, pid: prod.value, days: num(days.value) || 30 }); const segs = Math.ceil((msg.value.length + C.STOP_NOTE.length) / 160) || 1; prev.replaceChildren(h('b', {}, aud.length + ' customer(s)'), h('span', {}, ' · ' + segs + ' SMS each · ' + aud.length * segs + ' SMS total (about ' + money(aud.length * segs * 1) + ' if not in a bundle)')); };
   [kind, prod, days, msg].forEach((e) => e.addEventListener('input', upd));

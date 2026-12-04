@@ -96,6 +96,7 @@ export async function boot() {
   }
   await loadProducts();
   await loadSuppliers();
+  await loadRiders();
   await loadStaff();
   await loadMethods();
 }
@@ -456,7 +457,7 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '' }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '', delivery = null }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
@@ -475,6 +476,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     ...(Object.keys(payTo).length ? { payTo } : {}),
     ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),
     mpesaRef, customerId: cust ? cust.id : null, customerPhone: cust ? cust.phone : '',
+    ...(delivery ? { delivery: { status: 'new', address: String(delivery.address || '').trim(), fee: Math.max(0, num(delivery.fee)), feePaidBy: delivery.feePaidBy === 'shop' ? 'shop' : 'customer', toName: cust ? cust.name || '' : '', toPhone: cust ? cust.phone : '', createdAt: Date.now() } } : {}),
   };
   const owedBefore = cust ? await customerBalance(cust.id) : 0;
   await db.atomic(['sales', 'products', 'stockMoves', 'settings'], (h, stamp) => {
@@ -837,6 +839,7 @@ export async function sendCampaign(list, text) {
 }
 // An incoming reply of STOP opts the customer out of offers for good.
 export async function handleInboundSms(phone, text) {
+  if (/^\s*(yes|take|claim)\b/i.test(text)) return claimDelivery(phone, text);
   if (!/^\s*stop\b/i.test(text)) return false;
   const c = await customerByPhone(phone); if (!c) return false;
   c.optOut = true; c.offers = false; c.remindersOff = true; c.stoppedBy = 'customer'; await db.put('customers', c); return true;
@@ -885,3 +888,72 @@ export function payInfoText() {
   const parts = state.methods.filter((m) => m.show !== false).map(methodText).filter(Boolean);
   return parts.join(' or ') || state.shop.payInfo || '';
 }
+
+// ---------- deliveries: goods that leave the shop with a rider. The job lives on the sale (sale.delivery) and the riders on one config record, so both sync with no new store. ----------
+// status: new (no rider yet) -> offered (texted to several riders, first YES wins) or assigned (one rider) -> delivered | cancelled
+state.riders = [];
+export async function loadRiders() { const r = await db.get('config', 'riders'); state.riders = ((r && r.list) || []).filter((x) => !x.deleted); }
+export const riders = () => state.riders;
+export const riderById = (id) => state.riders.find((r) => r.id === id);
+async function putRiders(list) { const r = (await db.get('config', 'riders')) || { id: 'riders', list: [] }; r.list = list; await db.put('config', r); await loadRiders(); }
+export async function saveRider(x) {
+  const name = String(x.name || '').trim(); if (!name) throw new Error('Rider name needed');
+  const phone = normPhone(x.phone); if (!phone) throw new Error('Rider phone number looks wrong');
+  const r = (await db.get('config', 'riders')) || { id: 'riders', list: [] }; const list = r.list.slice();
+  const rec = { id: x.id || 'r' + Date.now().toString(36), name, phone, active: x.active !== false };
+  const i = list.findIndex((y) => y.id === rec.id); if (i >= 0) list[i] = rec; else list.push(rec);
+  await putRiders(list); return rec;
+}
+export async function deleteRider(id) { const r = await db.get('config', 'riders'); if (!r) return; await putRiders(r.list.map((y) => (y.id === id ? { ...y, deleted: true } : y))); }
+
+const jobCode = (sale) => String(sale.no).slice(-4);
+const itemsLine = (sale) => sale.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name).join(', ').slice(0, 90);
+const feeLine = (d) => (d.fee > 0 ? 'Your pay Ksh ' + d.fee + (d.feePaidBy === 'customer' ? ' (customer pays you)' : ' (' + state.shop.name + ' pays you)') + '. ' : '');
+const collectOf = (sale) => Math.max(0, num(sale.pay && sale.pay.credit));
+function jobText(sale, offer) {
+  const d = sale.delivery;
+  return state.shop.name + ' DELIVERY ' + jobCode(sale) + ': pick ' + itemsLine(sale) + ' at the shop. Take to ' + (d.toName ? d.toName + ' ' : '') + showPhone(d.toPhone) + ', ' + (d.address || 'ask customer') + '. '
+    + (collectOf(sale) > 0 ? 'Collect Ksh ' + collectOf(sale) + ' from customer. ' : '') + feeLine(d)
+    + (offer ? 'Reply YES to take it.' : 'Shop ' + showPhone(state.shop.phone || '') + '.');
+}
+async function loadSale(sale) { return (sale.id && await db.get('sales', sale.id)) || sale; }
+// One rider = assigned. Several riders = offered, and the first reply YES gets the job.
+export async function dispatchDelivery(sale0, riderIds) {
+  const sale = await loadSale(sale0); const d = sale.delivery; if (!d) throw new Error('This sale has no delivery');
+  const rs = riderIds.map(riderById).filter(Boolean); if (!rs.length) throw new Error('Pick a rider');
+  if (d.status === 'assigned' && d.riderId && !rs.some((r) => r.id === d.riderId)) await queueSms(d.riderPhone, state.shop.name + ' DELIVERY ' + jobCode(sale) + ' is cancelled for you. Do not pick it up.', 'delivery');
+  if (rs.length === 1) {
+    Object.assign(d, { status: 'assigned', riderId: rs[0].id, riderName: rs[0].name, riderPhone: rs[0].phone, assignedAt: Date.now(), offered: [] });
+    await queueSms(rs[0].phone, jobText(sale, false), 'delivery', { saleNo: sale.no });
+  } else {
+    Object.assign(d, { status: 'offered', riderId: '', riderName: '', riderPhone: '', offered: rs.map((r) => r.id), offeredAt: Date.now() });
+    for (const r of rs) await queueSms(r.phone, jobText(sale, true), 'delivery', { saleNo: sale.no });
+  }
+  await db.put('sales', sale); flushOutbox(); return sale;
+}
+export async function claimDelivery(phone, text) {
+  const n = normPhone(phone); const rider = state.riders.find((r) => r.phone === n); if (!rider) return false;
+  const code = (String(text).match(/\b(\d{4})\b/) || [])[1];
+  const open = (await db.range('sales', 'ts', Date.now() - 3 * 864e5, Date.now() + 1)).filter((s) => !s.voided && s.delivery && s.delivery.status === 'offered' && s.delivery.offered.includes(rider.id) && (!code || jobCode(s) === code)).sort((a, b) => b.ts - a.ts);
+  if (!open.length) { await queueSms(rider.phone, 'Sorry, that delivery is already taken or cancelled.', 'delivery'); flushOutbox(); return true; }
+  if (open.length > 1 && !code) { await queueSms(rider.phone, 'More than one job is open. Reply YES and the 4 digit code, for example YES ' + jobCode(open[0]) + '.', 'delivery'); flushOutbox(); return true; }
+  const sale = open[0]; const d = sale.delivery;
+  for (const id of d.offered) { const o = riderById(id); if (o && o.id !== rider.id) await queueSms(o.phone, 'DELIVERY ' + jobCode(sale) + ' was taken by another rider. Thank you.', 'delivery'); }
+  Object.assign(d, { status: 'assigned', riderId: rider.id, riderName: rider.name, riderPhone: rider.phone, assignedAt: Date.now(), offered: [] });
+  await db.put('sales', sale); await queueSms(rider.phone, 'You have DELIVERY ' + jobCode(sale) + '. ' + jobText(sale, false), 'delivery', { saleNo: sale.no }); flushOutbox();
+  dispatchEvent(new CustomEvent('delivery-claimed', { detail: { no: sale.no, rider: rider.name } })); return true;
+}
+// Nobody answered in time (or the rider backed out): free the job again, then offer it to other riders.
+export async function reopenDelivery(sale0) {
+  const sale = await loadSale(sale0); const d = sale.delivery; if (!d) return sale;
+  if (d.status === 'assigned' && d.riderPhone) await queueSms(d.riderPhone, state.shop.name + ' DELIVERY ' + jobCode(sale) + ' is cancelled for you. Do not pick it up.', 'delivery');
+  Object.assign(d, { status: 'new', riderId: '', riderName: '', riderPhone: '', offered: [] });
+  await db.put('sales', sale); flushOutbox(); return sale;
+}
+export async function finishDelivery(sale0, status) {
+  const sale = await loadSale(sale0); if (!sale.delivery) return sale;
+  if (status === 'cancelled' && sale.delivery.status === 'assigned' && sale.delivery.riderPhone) await queueSms(sale.delivery.riderPhone, state.shop.name + ' DELIVERY ' + jobCode(sale) + ' is cancelled. Do not pick it up.', 'delivery');
+  sale.delivery.status = status; sale.delivery.doneAt = Date.now(); await db.put('sales', sale); flushOutbox(); return sale;
+}
+export async function deliveries(days = 14) { return (await db.range('sales', 'ts', Date.now() - days * 864e5, Date.now() + 1)).filter((s) => !s.voided && s.delivery).sort((a, b) => b.ts - a.ts); }
+export const jobCodeOf = jobCode;

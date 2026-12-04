@@ -97,12 +97,17 @@ export async function onlinePanel() {
     h('small', {}, 'Only items with a price and stock above 0 show on the page. Tap Publish after you change stock or prices; it also updates when the till syncs.')));
 
   function chooser() {
+    const rowOf = new Map();
     const list = h('div', {}, C.S.products.slice(0, 400).map((p) => {
       const cb = inp({ type: 'checkbox', checked: p.online !== false }); cb.onchange = async () => { p.online = cb.checked; await db.put('products', p); };
       const star = inp({ type: 'checkbox', checked: p.featured === true }); star.onchange = async () => { p.featured = star.checked; await db.put('products', p); };
-      return h('div', { class: 'chooserow' }, h('label', { class: 'chk' }, cb, h('span', {}, p.name + ' · ' + money(p.price))), h('label', { class: 'chk star' }, star, h('span', {}, 'Featured')));
+      const r = h('div', { class: 'chooserow' }, h('label', { class: 'chk' }, cb, h('span', {}, p.name + ' · ' + money(p.price))), h('label', { class: 'chk star' }, star, h('span', {}, 'Featured'))); rowOf.set(p.id, r); return r;
     }));
-    modal('Products on the online shop', h('div', {}, h('small', {}, 'Tick what customers can see. Tick Featured for the products you want at the top of your shop, like the deals shown first on Jumia.'), list));
+    const find = inp({ class: 'search', placeholder: 'Search a product', oninput: () => {
+      const w = find.value.trim(); const ok = w ? new Set(C.findProducts(w, 100000).map((x) => x.id)) : null;
+      for (const [id, r] of rowOf) r.style.display = !ok || ok.has(id) ? '' : 'none';
+    } });
+    modal('Products on the online shop', h('div', {}, h('small', {}, 'Tick what customers can see. Tick Featured for the products you want at the top of your shop, like the deals shown first on Jumia.'), find, list));
   }
 
   let ws = null; try { ws = await call('/site/status'); } catch { /* old server */ }

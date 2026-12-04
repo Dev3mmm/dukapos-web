@@ -1,5 +1,5 @@
 import * as C from '../core.js';
-import { h, money, toast, showPhone, normPhone } from '../util.js';
+import { h, money, toast, showPhone, normPhone, canPickContact, pickPhoneContact } from '../util.js';
 import { modal, field, inp } from '../ui.js';
 
 const label = (c) => c.name || showPhone(c.phone);
@@ -43,7 +43,8 @@ export async function pickCustomer(onPick) {
   };
   q.addEventListener('input', draw);
   const nm = inp({ placeholder: 'Name' }); const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' });
-  close = modal('Choose customer', h('div', {}, q, list, h('hr'), h('b', {}, 'New customer'),
+  const fromContacts = canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'Fill from phone contacts') : null;
+  close = modal('Choose customer', h('div', {}, q, list, h('hr'), h('b', {}, 'New customer'), fromContacts,
     h('div', { class: 'grid2' }, field('Phone', ph), field('Name', nm)),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); close(); onPick(c); } catch (e) { toast(e.message); } } }, 'Save and use'))));
   draw(); setTimeout(() => q.focus(), 50);

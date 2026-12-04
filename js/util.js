@@ -136,3 +136,10 @@ export function openLink(url) {
   try { if (window.AndroidBridge && AndroidBridge.openUrl) { AndroidBridge.openUrl(url); return; } } catch { /* fall through */ }
   window.open(url, '_blank', 'noopener');
 }
+
+// Opens the phone's own contact list (Android app only) and hands back the chosen name and number. No contacts permission is needed: Android shows its picker and shares only the contact tapped.
+export const canPickContact = () => !!(window.AndroidBridge && AndroidBridge.contactPick);
+export function pickPhoneContact(done) {
+  window.onContactPicked = (name, number) => { try { done(name || '', number || ''); } catch (e) { console.warn(e); } };
+  try { AndroidBridge.contactPick(); } catch { /* not the Android app */ }
+}

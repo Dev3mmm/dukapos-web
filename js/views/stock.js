@@ -278,9 +278,15 @@ export function render() {
   }
   function stockTake() {
     const p = C.S.products; if (!p.length) return toast('No products');
+    const rowFor = new Map();
     const box = h('div', { class: 'take' }, h('p', {}, 'Type the real counted quantity. Only changed rows are saved.'),
-      ...p.map((x) => h('div', { class: 'trow' }, h('span', {}, x.name), h('small', {}, 'system ' + x.stock), inp({ type: 'number', inputmode: 'decimal', 'data-id': x.id, placeholder: String(x.stock) }))));
-    const close = modal(t('Stock take'), h('div', {}, box, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
+      ...p.map((x) => { const r = h('div', { class: 'trow' }, h('span', {}, x.name), h('small', {}, 'system ' + x.stock), inp({ type: 'number', inputmode: 'decimal', 'data-id': x.id, placeholder: String(x.stock) })); rowFor.set(x.id, r); return r; }));
+    // Search hides rows instead of rebuilding them, so counts already typed are kept.
+    const find = inp({ class: 'search', placeholder: 'Search a product to count (name, part no, barcode)', oninput: () => {
+      const w = find.value.trim(); const ok = w ? new Set(C.findProducts(w, 100000).map((x) => x.id)) : null;
+      for (const [id, r] of rowFor) r.style.display = !ok || ok.has(id) ? '' : 'none';
+    } });
+    const close = modal(t('Stock take'), h('div', {}, find, box, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
       let n = 0; for (const i of box.querySelectorAll('input')) { if (i.value !== '') { const pr = C.S.byId.get(i.dataset.id); if (num(i.value) !== pr.stock) { await C.adjustStock(pr.id, i.value); n++; } } }
       close(); draw(); toast(n + ' product(s) corrected');
     } }, 'Save counts'))), { wide: true });

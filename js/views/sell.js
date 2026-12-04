@@ -1,5 +1,5 @@
 import * as C from '../core.js';
-import { h, money, num, normPhone, showPhone, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
+import { h, money, num, normPhone, showPhone, canPickContact, pickPhoneContact, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
 import { modal, field, inp, sel, askPin, confirmBox, gotoSettings } from '../ui.js';
 import { openScanner } from '../scan.js';
 import { lookupBarcode } from '../lookup.js';
@@ -256,6 +256,13 @@ export function render() {
     const rcpt = inp({ type: 'checkbox', checked: true }); const offers = inp({ type: 'checkbox' });
     const promise = inp({ type: 'date', value: '' });
     const later = inp({ type: 'checkbox' });
+    // Delivery: the goods leave the shop with a rider, who is texted the job and the customer's place.
+    const dlv = inp({ type: 'checkbox' }); const dAddr = inp({ placeholder: 'Where to? e.g. Kamara, near the stage' }); const dFee = inp({ type: 'number', inputmode: 'decimal', placeholder: '0' });
+    const dBy = sel([['customer', 'The customer pays the rider'], ['shop', 'We pay the rider']], 'customer');
+    const dRiders = C.riders().map((r) => ({ r, c: inp({ type: 'checkbox' }) }));
+    const dBox = h('div', { class: 'cust', hidden: true }, field('Delivery address', dAddr), h('div', { class: 'grid2' }, field('Rider fee', dFee), field('Who pays the rider?', dBy)),
+      dRiders.length ? h('div', {}, h('small', {}, 'Tick one rider to give the job to them, or several: the first to reply YES by SMS gets it. Tick none to send it later from More, Deliveries.'), ...dRiders.map((x) => h('label', { class: 'chk' }, x.c, h('span', {}, x.r.name + ' · ' + showPhone(x.r.phone))))) : h('small', {}, 'No riders yet. Add them in More, Deliveries, then send the job from there.'));
+    dlv.addEventListener('change', () => { dBox.hidden = !dlv.checked; });
     const info = h('div', { class: 'payinfo' });
     const mp = h('div', { class: 'mpesa-pick' });
     const gapD = num(C.S.shop.credGap) || 2;
@@ -352,10 +359,13 @@ export function render() {
       const v = vals();
       if (v.credit > 0 && !normPhone(phone.value)) return toast('Credit needs the customer phone number');
       if (phone.value && !normPhone(phone.value)) return toast('Phone number looks wrong');
+      if (dlv.checked && !normPhone(phone.value)) return toast('A delivery needs the customer phone number (the rider calls them)');
+      if (dlv.checked && !dAddr.value.trim()) return toast('Type where the goods must be delivered');
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])) });
+        const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])), delivery: dlv.checked ? { address: dAddr.value, fee: dFee.value, feePaidBy: dBy.value } : null });
+        if (dlv.checked) { const ids = dRiders.filter((x) => x.c.checked).map((x) => x.r.id); if (ids.length) { try { await C.dispatchDelivery(sale, ids); toast(ids.length > 1 ? 'Job texted to ' + ids.length + ' riders, first YES gets it' : 'Rider texted the job', 4000); } catch (e) { toast('Sale saved, but the rider was not texted: ' + e.message, 5000); } } else toast('Delivery saved. Send it to a rider in More, Deliveries.', 4000); }
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
         if (v.credit > 0 && cust) await C.setPromise(cust.id, exactMs ? Date.now() + exactMs : promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null, !!exactMs);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
@@ -377,8 +387,10 @@ export function render() {
       C.payInfoText() ? h('small', { class: 'hint' }, 'Customers pay to: ' + C.payInfoText()) : null,
       tender, mp, stkBox, field('M-Pesa code', ref), credRow, info,
       h('hr'),
+      h('label', { class: 'chk' }, dlv, h('span', {}, 'Deliver this order (a rider takes it to the customer)')), dBox,
       h('div', { class: 'cust' }, h('b', {}, t('Customer (optional, for receipt)')),
         h('div', { class: 'grid2' }, field(t('Phone'), phone), field(t('Name'), cname)), sugg,
+        canPickContact() ? h('button', { type: 'button', class: 'link', onclick: () => pickPhoneContact((nm, no) => { phone.value = no; cname.value = nm || cname.value; phone.dispatchEvent(new Event('input')); cname.dispatchEvent(new Event('input')); }) }, 'Choose from phone contacts') : null,
         h('button', { type: 'button', class: 'link', onclick: () => pickCustomer((c) => { phone.value = showPhone(c.phone); cname.value = c.name || ''; phone.dispatchEvent(new Event('input')); cname.dispatchEvent(new Event('input')); }) }, 'Search all saved customers'),
         h('label', { class: 'chk' }, rcpt, h('span', {}, t('Send receipt by SMS'))),
         h('label', { class: 'chk' }, offers, h('span', {}, t('Customer agrees to get offers and restock alerts')))),

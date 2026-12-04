@@ -14,8 +14,14 @@ export function openQuickFill(rows, onDone) {
     qty: inp({ type: 'number', inputmode: 'decimal', placeholder: String(p.stock), class: 'qf' }),
   }));
   const head = h('div', { class: 'qfrow qfhead' }, h('span', {}, list.length + ' products'), showPrice ? h('span', {}, 'Price') : null, showCost ? h('span', {}, 'Cost') : null, h('span', {}, 'Count'));
-  const body = h('div', { class: 'qflist' }, boxes.map((b) => h('div', { class: 'qfrow' }, h('span', { class: 'qfname' }, b.p.name, b.p.stock > 0 || b.p.price > 0 ? h('small', {}, [b.p.price > 0 ? money(b.p.price) : '', b.p.stock > 0 ? b.p.stock + ' in stock' : ''].filter(Boolean).join(' · ')) : null), showPrice ? b.price : null, b.cost, b.qty)));
-  const close = modal('Quick fill: prices and counts', h('div', {}, h('p', {}, h('small', {}, 'Type only what you know. Price is the selling price; Count is how many are on the shelf now. Empty boxes are left as they are.')), head, body,
+  const rowOf = new Map();
+  const body = h('div', { class: 'qflist' }, boxes.map((b) => { const r = h('div', { class: 'qfrow' }, h('span', { class: 'qfname' }, b.p.name, b.p.stock > 0 || b.p.price > 0 ? h('small', {}, [b.p.price > 0 ? money(b.p.price) : '', b.p.stock > 0 ? b.p.stock + ' in stock' : ''].filter(Boolean).join(' · ')) : null), showPrice ? b.price : null, b.cost, b.qty); rowOf.set(b.p.id, r); return r; }));
+  // Search hides rows instead of rebuilding them, so numbers already typed are kept.
+  const find = inp({ class: 'search', placeholder: 'Search a product (name, part no, barcode)', oninput: () => {
+    const w = find.value.trim(); const ok = w ? new Set(C.findProducts(w, 100000).map((x) => x.id)) : null;
+    for (const [id, r] of rowOf) r.style.display = !ok || ok.has(id) ? '' : 'none';
+  } });
+  const close = modal('Quick fill: prices and counts', h('div', {}, h('p', {}, h('small', {}, 'Type only what you know. Price is the selling price; Count is how many are on the shelf now. Empty boxes are left as they are.')), find, head, body,
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async (e) => {
       e.target.disabled = true; let n = 0;
       try {
