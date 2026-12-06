@@ -101,7 +101,7 @@ function pollBridge() {
     let ev = []; try { ev = JSON.parse(B.takeEvents()); } catch { return; }
     for (const e of ev) {
       if (e.type === 'sms') await C.smsResult(e.id, e.ok, e.err);
-      else if (e.type === 'mpesa') await window.onMpesaSms(e.text, e.ts);
+      else if (e.type === 'mpesa') await window.onMpesaSms(e.text, e.ts, e.from);
       else if (e.type === 'inbound') await C.handleInboundSms(e.phone, e.text);
       else if (e.type === 'print' && !e.ok) toast('Printer problem: ' + (e.err || 'could not print') + '. Check it is on and paired.', 5000);
     }
@@ -127,7 +127,7 @@ async function background() {
 }
 
 // Callbacks used by the Android wrapper.
-window.onMpesaSms = async (text, ts) => { const r = await C.ingestMpesa(text, ts || Date.now()); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast('M-Pesa ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); } };
+window.onMpesaSms = async (text, ts, from) => { const r = await C.ingestMpesa(text, ts || Date.now(), from || ''); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast((r.source || 'M-Pesa') + ' ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); } };
 window.onSmsResult = (id, ok, err) => C.smsResult(id, ok, err);
 window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, text); };
 

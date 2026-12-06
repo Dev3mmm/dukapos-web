@@ -15,7 +15,7 @@ export function render(start) {
     ['customers', t('Customers'), customersPanel],
     ['waitlist', t('Waitlist'), waitPanel],
     ['offers', t('Offers'), offersPanel],
-    ['mpesa', t('M-Pesa feed'), mpesaPanel],
+    ['mpesa', t('Received'), mpesaPanel],
   ], start);
 }
 
@@ -198,12 +198,12 @@ async function offersPanel() {
 
 async function mpesaPanel() {
   const ms = await C.allMpesa(); const box = h('div', {});
-  const paste = h('textarea', { rows: 3, placeholder: 'On a PC or without the Android app: paste an M-Pesa message here' });
+  const paste = h('textarea', { rows: 3, placeholder: 'On a PC or without the Android app: paste an M-Pesa, bank or SACCO message here' });
   add(box, h('div', { class: 'toolbar' }, paste, h('button', { class: 'btn', onclick: async () => { const r = await C.ingestMpesa(paste.value); toast(r ? 'Added ' + money(r.amount) + ' from ' + (r.name || r.code) : 'Not a new M-Pesa received message'); paste.value = ''; box.parentNode.parentNode.refresh(); } }, 'Add')),
     ms.length ? ms.slice(0, 60).map((m) => h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
+      h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status)),
       m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'Ignore')) : null))
-      : h('div', { class: 'empty' }, 'No M-Pesa messages yet. The Android app adds them by itself.'));
+      : h('div', { class: 'empty' }, 'No payments yet. The Android app adds M-Pesa, bank and SACCO money-in texts by itself.'));
   return box;
 }

@@ -50,14 +50,35 @@ export function parseMpesa(text) {
   if (!/received|Received/.test(t)) return null;
   const amt = (t.match(/Ksh\s?([\d,]+(?:\.\d{1,2})?)/i) || [])[1];
   if (!amt) return null;
-  const from = t.match(/(?:received|Received)(?: Ksh\s?[\d,]+(?:\.\d{1,2})?)? from ([A-Za-z' .-]+?)(?: (0\d{9}|254\d{9}|\+254\d{9}))?(?: on |\.|$)/);
+  // "from JOHN DOE 0712345678 on ...", "from 254712345678 JOHN DOE on ...", masked numbers like 0712***678, or a bank name
+  const seg = (t.match(/received(?: Ksh\s?[\d,]+(?:\.\d{1,2})?)? from (.+?)(?= on \d| at \d|\. New| New M-?PESA|\. Transaction|$)/i) || [])[1] || '';
+  const phoneTok = (seg.match(/(?:\+?254|0)[\d*]{8,11}/) || [])[0] || '';
+  const nm = seg.replace(phoneTok, '').replace(/[.,]+$/, '').replace(/\s+/g, ' ').trim();
   return {
     code,
     amount: num(amt),
-    name: from ? from[1].trim().replace(/\s+/g, ' ') : '',
-    phone: from && from[2] ? normPhone(from[2]) : '',
+    name: nm,
+    phone: /^[+\d]+$/.test(phoneTok) ? normPhone(phoneTok) : '',
+    phoneHint: /\*/.test(phoneTok) ? phoneTok : '',
     raw: t,
   };
+}
+
+// Money-in texts from banks, SACCOs and other wallets (not only M-Pesa). Only credits are kept; debits, OTPs and loan texts are dropped. The bank text itself is not stored (it carries the balance), only amount, reference, name and where it came from.
+const SOURCES = [[/kcb/i, 'KCB'], [/co-?op/i, 'Co-op Bank'], [/equity|eazzy|equitel/i, 'Equity'], [/family ?bank/i, 'Family Bank'], [/absa/i, 'Absa'], [/stanbic/i, 'Stanbic'], [/ncba|nic ?bank/i, 'NCBA'], [/i ?& ?m|im ?bank/i, 'I&M'], [/dtb|diamond/i, 'DTB'], [/airtel/i, 'Airtel Money'], [/t-?kash|telkom/i, 'T-Kash'], [/sacco|stima|mwalimu|police|unaitas|hazina|ukulima|wakulima|kwetu|tower|sheria|kenya ?bankers|harambee/i, 'SACCO'], [/bank/i, 'Bank']];
+const hash36 = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36).toUpperCase(); };
+export function parseIncoming(text, sender = '') {
+  const m = parseMpesa(text); if (m) return { ...m, channel: 'mpesa', source: 'M-Pesa' };
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!/\b(credited|credit alert|cr alert|deposit(?:ed)?|received|has received)\b/i.test(t)) return null;
+  if (/\b(debited|debit alert|dr alert|withdr\w*|you have sent|sent to|paid to|purchase|otp|one.?time|verification|pin|loan|airtime|will be|please)\b/i.test(t)) return null;
+  const amt = (t.match(/(?:KES|KSh|Kshs?|KShs)\.?\s?([\d,]+(?:\.\d{1,2})?)/i) || [])[1]; if (!amt) return null;
+  const hay = sender + ' ' + t; const src = SOURCES.find(([re]) => re.test(hay));
+  if (!src && !/\b(account|a\/c|acc|sacco|bank|wallet)\b/i.test(t)) return null;
+  const ref = (t.match(/\b(?:ref(?:erence)?(?:\s*(?:no|number))?|txn(?:\s*id)?|trans(?:action)?\s*(?:id|ref|no)?|receipt|rrn)\s*[:#.-]?\s*([A-Z0-9]{6,20})\b/i) || [])[1];
+  const from = t.match(/\bfrom\s+([A-Za-z][A-Za-z' .-]{2,40}?)(?=\s+(?:on|via|ref|acc|a\/c|for|at|\d)|[.,;]|$)/i);
+  const ph = (t.match(/\b(0\d{9}|254\d{9}|\+254\d{9})\b/) || [])[1];
+  return { code: (ref || ('B' + hash36(t))).toUpperCase(), amount: num(amt), name: from ? from[1].trim() : '', phone: ph ? normPhone(ph) : '', channel: 'bank', source: src ? src[1] : 'Bank' };
 }
 
 export function toast(msg, ms = 2600) {
@@ -137,9 +158,25 @@ export function openLink(url) {
   window.open(url, '_blank', 'noopener');
 }
 
-// Opens the phone's own contact list (Android app only) and hands back the chosen name and number. No contacts permission is needed: Android shows its picker and shares only the contact tapped.
+// Opens the phone's contacts (Android app only) and hands back the chosen name and number. The app asks once for permission and shows its own searchable list; some phones open a file manager for Android's system picker, so that is only the fallback when the permission is refused.
 export const canPickContact = () => !!(window.AndroidBridge && AndroidBridge.contactPick);
 export function pickPhoneContact(done) {
-  window.onContactPicked = (name, number) => { try { done(name || '', number || ''); } catch (e) { console.warn(e); } };
-  try { AndroidBridge.contactPick(); } catch { /* not the Android app */ }
+  const give = (name, number) => { try { done(name || '', number || ''); } catch (e) { console.warn(e); } };
+  window.onContactPicked = give;
+  window.onContactsList = async (json) => {
+    let list = null; try { list = JSON.parse(json); } catch { /* denied or failed */ }
+    if (!Array.isArray(list)) { try { AndroidBridge.contactPick(); } catch { /* not the Android app */ } return; }
+    const { modal } = await import('./ui.js');
+    const q = h('input', { class: 'search', placeholder: 'Search name or number' }); const box = h('div', { class: 'plist' });
+    let close;
+    const draw = () => {
+      const t = q.value.trim().toLowerCase(), d = t.replace(/\D/g, '');
+      const f = list.filter(([n, no]) => !t || n.toLowerCase().includes(t) || (d.length >= 2 && no.replace(/\D/g, '').includes(d))).slice(0, 80);
+      box.replaceChildren(...(f.length ? f.map(([n, no]) => h('button', { type: 'button', class: 'prd', onclick: () => { close(); give(n, no); } },
+        h('div', { class: 'pd-main' }, h('b', {}, n || no), h('small', {}, no)))) : [h('div', { class: 'empty' }, 'No contact found')]));
+    };
+    q.addEventListener('input', draw);
+    close = modal('Phone contacts', h('div', {}, q, box)); draw(); setTimeout(() => q.focus(), 50);
+  };
+  try { if (AndroidBridge.contactList) AndroidBridge.contactList(); else AndroidBridge.contactPick(); } catch { /* not the Android app */ }
 }

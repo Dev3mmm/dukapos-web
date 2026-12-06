@@ -1,6 +1,6 @@
 // Business logic: products, sales, credit, stock, stats, SMS outbox, M-Pesa matching, campaigns.
 import * as db from './db.js';
-import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, ksh, dateStr, timeStr, validGtin } from './util.js';
+import { normPhone, showPhone, startOfDay, addDays, num, parseMpesa, parseIncoming, ksh, dateStr, timeStr, validGtin } from './util.js';
 import { setLang } from './i18n.js';
 
 const state = { products: [], byId: new Map(), role: null, user: null, shop: {}, suppliers: [], staff: [], methods: [] };
@@ -846,10 +846,11 @@ export async function handleInboundSms(phone, text) {
 }
 
 // ---------- M-Pesa SMS feed ----------
-export async function ingestMpesa(text, ts = Date.now()) {
-  const m = parseMpesa(text); if (!m) return null;
+export async function ingestMpesa(text, ts = Date.now(), from = '') {
+  const m = parseIncoming(text, from); if (!m) return null;
   if (await db.get('mpesa', m.code)) return null;
   const rec = { id: m.code, ...m, ts, status: 'unmatched', updatedAt: ts, _dirty: 1 };
+  if (m.channel !== 'mpesa') delete rec.raw;
   await db.put('mpesa', rec);
   return rec;
 }
@@ -860,7 +861,14 @@ export async function addStkReceipt({ code, amount, phone }) {
 export async function unmatchedMpesa(maxAgeH = 12) {
   return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
 }
-export async function allMpesa() { return (await db.all('mpesa')).sort((a, b) => b.ts - a.ts); }
+export async function allMpesa() {
+  const all = await db.all('mpesa');
+  for (const m of all) { // older records saved before the sender-name reading was fixed: read the name again from the saved text
+    if (m.name || !m.raw || m.nameTried) continue;
+    const r = parseMpesa(m.raw); m.nameTried = 1; if (r && (r.name || r.phone)) { m.name = r.name; m.phone = m.phone || r.phone; } m.updatedAt = Date.now(); m._dirty = 1; await db.put('mpesa', m);
+  }
+  return all.sort((a, b) => b.ts - a.ts);
+}
 export async function markMpesa(code, status, extra = {}) { const m = await db.get('mpesa', code); Object.assign(m, { status }, extra); await db.put('mpesa', m); }
 // Is this M-Pesa money probably a debtor paying? Match by phone first.
 export async function debtorForMpesa(m) {

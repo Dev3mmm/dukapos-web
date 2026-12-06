@@ -303,7 +303,7 @@ export function render() {
     const un = await C.unmatchedMpesa();
     const sugg = attachSuggest(phone, cname, await C.allCustomers());
     const matching = un.filter((m) => Math.abs(m.amount - tot.total) < 0.5 || (num(f.mpesa.value) && m.amount === num(f.mpesa.value)));
-    if (un.length) mp.append(h('small', {}, 'M-Pesa received lately (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { all('mpesa'); f.mpesa.value = Math.min(m.amount, tot.total); f.cash.value = tot.total - num(f.mpesa.value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, m.name.split(' ')[0] + ' ' + money(m.amount))));
+    if (un.length) mp.append(h('small', {}, 'Money received lately: M-Pesa, bank, SACCO (tap the right one):'), ...un.slice(0, 5).map((m) => h('button', { class: 'chip' + (matching.includes(m) ? ' hot' : ''), onclick: () => { const pk = m.channel === 'bank' && f.bank ? 'bank' : 'mpesa'; all(pk); f[pk].value = Math.min(m.amount, tot.total); f.cash.value = tot.total - num(f[pk].value) || ''; ref.value = m.code; mp.dataset.pick = m.code; if (m.phone && !phone.value) phone.value = showPhone(m.phone); if (m.name && !cname.value) cname.value = m.name; refresh(); } }, (m.channel === 'bank' ? m.source + ' ' : '') + (m.name || '').split(' ')[0] + ' ' + money(m.amount))));
     refresh();
 
     // --- M-Pesa STK push: the customer gets the PIN prompt on their own phone ---

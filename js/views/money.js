@@ -1,6 +1,6 @@
 import * as C from '../core.js';
 import { t } from '../i18n.js';
-import { h, money } from '../util.js';
+import { h, money, showPhone, dateStr, timeStr, download, csvCell } from '../util.js';
 import { showSellerSales } from './team.js';
 import { productReport, expiring } from '../report.js';
 import { modal } from '../ui.js';
@@ -111,9 +111,37 @@ export async function render() {
       exp.length ? h('div', { class: 'panel wide' }, h('h4', {}, 'Stock expiring in 60 days or already expired'), exp.slice(0, 15).map((x) => h('div', { class: 'rl' }, h('span', {}, x.p.name + (x.b.batch ? ' · batch ' + x.b.batch : '') + ' · ' + x.b.qty + ' ' + (x.p.unit || 'pcs')), h('b', { class: x.expired ? 'bad' : '' }, (x.expired ? 'EXPIRED ' : '') + new Date(x.b.expiry).toLocaleDateString('en-KE', { month: 'short', year: 'numeric' })))), h('small', {}, 'Stock > Write off removes expired stock and records the loss.')) : null);
   }
 
+  // Every shilling that reached the phone: M-Pesa, banks, SACCOs. Shows which ones are not yet tied to a sale or a debt payment.
+  async function receivedView(from, to) {
+    const all = (await C.allMpesa()).filter((m) => m.ts >= from && m.ts < to);
+    const live = all.filter((m) => m.status !== 'ignored');
+    const bySrc = new Map(); live.forEach((m) => { const k = m.source || 'M-Pesa'; const o = bySrc.get(k) || { n: 0, amt: 0, open: 0 }; o.n++; o.amt += m.amount; if (m.status === 'unmatched') o.open += m.amount; bySrc.set(k, o); });
+    const total = live.reduce((a, m) => a + m.amount, 0), open = live.filter((m) => m.status === 'unmatched').reduce((a, m) => a + m.amount, 0);
+    const rows = [...bySrc.entries()].sort((a, b) => b[1].amt - a[1].amt); const max = Math.max(1, ...rows.map(([, v]) => v.amt));
+    let only = '';
+    const list = h('div', {});
+    const drawList = () => list.replaceChildren(...all.filter((m) => !only || (m.source || 'M-Pesa') === only).slice(0, 100).map((m) => h('div', { class: 'prow' },
+      h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
+      h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status === 'unmatched' ? 'not matched' : m.status)),
+      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
+    drawList();
+    return h('div', {},
+      h('div', { class: 'kpis' },
+        h('div', { class: 'kpi in' }, h('div', { class: 'kh' }, h('small', {}, 'Received on this phone')), h('b', {}, money(total)), h('span', {}, live.length + ' payments')),
+        h('div', { class: 'kpi ' + (open > 0.5 ? 'out' : 'flow') }, h('div', { class: 'kh' }, h('small', {}, 'Not matched to a sale or debt yet')), h('b', {}, money(open)), h('span', {}, 'check these'))),
+      h('div', { class: 'panel wide' }, h('div', { class: 'ph' }, h('h4', {}, 'Where it came from'),
+        h('button', { class: 'btn sm ghost', onclick: () => download('received-money.csv', ['date,time,source,reference,name,phone,amount,status,sale'].concat(all.map((m) => [dateStr(m.ts), timeStr(m.ts), m.source || 'M-Pesa', m.code, m.name, m.phone, m.amount, m.status, m.saleNo || ''].map(csvCell).join(','))).join(String.fromCharCode(10)), 'text/csv') }, 'Download CSV')),
+        rows.length ? rows.map(([k, v]) => h('button', { class: 'hbar link-row', onclick: () => { only = only === k ? '' : k; drawList(); } },
+          h('div', { class: 'hl' }, h('span', {}, k + ' · ' + v.n), h('b', {}, money(v.amt))), h('div', { class: 'track' }, h('div', { class: 'fill', style: 'width:' + Math.max(3, Math.round((v.amt / max) * 100)) + '%' })), v.open > 0.5 ? h('small', {}, money(v.open) + ' not matched') : null))
+          : h('div', { class: 'empty' }, 'Nothing received in this period. M-Pesa, bank and SACCO texts on this phone are picked up by themselves once SMS permission is on.'),
+        rows.length ? h('small', {}, 'Tap a source to show only its payments below.') : null),
+      h('div', { class: 'panel wide' }, h('h4', {}, 'Payments'), list));
+  }
+
   async function draw() {
     const s = data[sel]; const [name, from, to] = per[sel];
     if (view === 'products') { detail.replaceChildren(await productsView(from, to)); return; }
+    if (view === 'received') { detail.replaceChildren(await receivedView(from, to)); return; }
     if (view === 'losses') { detail.replaceChildren(await lossesView(from, to)); return; }
     const [ser, prev] = await Promise.all([C.series(from, to), C.stats(from - (to - from), from)]);
     const modes = [{ label: t('Cash'), value: s.cash, color: COL.cash }, { label: 'M-Pesa', value: s.mpesa, color: COL.mpesa }, { label: t('Card'), value: s.card, color: COL.card }, { label: 'Cheque', value: s.cheque, color: '#7a4bd6' }, { label: 'Bank transfer', value: s.bank, color: '#0e9aa7' }, { label: 'Credit given', value: s.credit, color: COL.credit }];
@@ -139,7 +167,7 @@ export async function render() {
     h('div', { class: 'alertrow' },
       h('button', { class: 'alert' + (C.lowStock().length ? ' warn' : ''), onclick: () => { window.__stockFilter = 'low'; document.querySelector('.nav button[data-k="stock"]').click(); } }, h('b', {}, String(C.lowStock().length)), ' low or out of stock', h('span', { class: 'go' }, ' See them →')),
       h('button', { class: 'alert' + (owed ? ' warn' : ''), onclick: () => document.querySelector('.nav button[data-k="people"]').click() }, h('b', {}, money(owed)), ' owed by customers', h('span', { class: 'go' }, ' Open the credit book →'))),
-    h('div', { class: 'subtabs mview' }, [['overview', 'Overview'], ['products', 'Products'], ['losses', 'Losses']].map(([k, l]) => h('button', { 'data-k': k, class: view === k ? 'on' : '', onclick: (e) => { view = k; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('on', c === e.target)); draw(); } }, l))),
+    h('div', { class: 'subtabs mview' }, [['overview', 'Overview'], ['products', 'Products'], ['received', 'Received'], ['losses', 'Losses']].map(([k, l]) => h('button', { 'data-k': k, class: view === k ? 'on' : '', onclick: (e) => { view = k; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('on', c === e.target)); draw(); } }, l))),
     pills, detail);
   await draw();
   return root;
