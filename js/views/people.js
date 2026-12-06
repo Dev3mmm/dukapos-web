@@ -2,7 +2,7 @@ import * as C from '../core.js';
 import { t } from '../i18n.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate, canPickContact, pickPhoneContact } from '../util.js';
-import { modal, field, inp, sel, subtabs, confirmBox, productSelect } from '../ui.js';
+import { modal, field, inp, sel, subtabs, confirmBox, productSelect, contactBtn } from '../ui.js';
 import { supplierForm } from './suppliers.js';
 import { quotesPanel } from './quotes.js';
 import { pickCustomer, attachSuggest } from './custpick.js';
@@ -141,7 +141,7 @@ async function customersPanel() {
   };
   const add = () => {
     const p = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), n = inp({ placeholder: 'Name' }), o = inp({ type: 'checkbox' });
-    const close = modal('New customer', h('div', {}, field(t('Phone'), p), field(t('Name'), n), h('label', { class: 'chk' }, o, h('span', {}, 'Agreed to get offers and restock alerts')), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.upsertCustomer({ phone: p.value, name: n.value, offers: o.checked }); close(); toast('Saved'); list.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
+    const close = modal('New customer', h('div', {}, field(t('Phone'), p), contactBtn(p, n), field(t('Name'), n), h('label', { class: 'chk' }, o, h('span', {}, 'Agreed to get offers and restock alerts')), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.upsertCustomer({ phone: p.value, name: n.value, offers: o.checked }); close(); toast('Saved'); list.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
   };
   async function history_(c) {
     const ss = sales.filter((s) => s.customerId === c.id).sort((a, b) => b.ts - a.ts).slice(0, 30); const bal = await C.customerBalance(c.id);
@@ -165,7 +165,7 @@ async function waitPanel() {
   const box = h('div', {});
   const addDialog = () => {
     const ps = C.S.products; const ps2 = productSelect(ps, (p) => p.name + ' (' + p.stock + ')', (w) => C.findProducts(w, 100)); const pid = ps2.select; const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), nm = inp({ placeholder: 'Name (optional)' });
-    const close = modal('Customer wants an item that is out', h('div', {}, field('Item', ps2.box), field(t('Phone'), ph), field(t('Name'), nm), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: pid.value, phone: ph.value, name: nm.value }); close(); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add'))));
+    const close = modal('Customer wants an item that is out', h('div', {}, field('Item', ps2.box), field(t('Phone'), ph), contactBtn(ph, nm), field(t('Name'), nm), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: pid.value, phone: ph.value, name: nm.value }); close(); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add'))));
   };
   add(box, h('div', { class: 'toolbar' }, h('b', {}, ws.length + ' waiting'), h('button', { class: 'btn', onclick: addDialog }, t('+ Add to waitlist'))),
     by.size ? [...by.entries()].map(([pid, arr]) => { const p = C.S.byId.get(pid); return h('div', { class: 'prow' },
@@ -187,6 +187,11 @@ async function offersPanel() {
   const tpl = (t) => h('button', { class: 'chip', onclick: () => { msg.value = t.replace('{shop}', C.S.shop.name); upd(); } }, t.split(':')[0]);
   upd();
   return h('div', { class: 'offers' },
+    canPickContact() ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact(async (picked) => {
+      if (!picked.length || !(await confirmBox('Add ' + picked.length + ' ' + (picked.length === 1 ? 'person' : 'people') + ' from your phone to the offers list? Only add people who agreed to get offers.', 'Add'))) return;
+      let n = 0; for (const [nm2, no] of picked) { try { await C.upsertCustomer({ phone: no, name: nm2, offers: true }); n++; } catch { /* number looks wrong */ } }
+      toast(n + ' added to the offers list'); upd();
+    }, { multi: true }) }, 'Add people from phone contacts')) : null,
     h('div', { class: 'quick' }, tpl('Restocked: {shop}: new stock just arrived. Come and see.'), tpl('New arrivals: {shop}: new arrivals this week. Visit us today.'), tpl('Discount: {shop}: 10% off this weekend only. Show this SMS at the till.')),
     field('Send to', kind), prodF, dayF, field('Message', msg, 'Only customers who agreed to offers get this. "Reply STOP to opt out." is added for you.'), prev,
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {

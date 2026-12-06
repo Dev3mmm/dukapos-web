@@ -160,8 +160,8 @@ export function openLink(url) {
 
 // Opens the phone's contacts (Android app only) and hands back the chosen name and number. The app asks once for permission and shows its own searchable list; some phones open a file manager for Android's system picker, so that is only the fallback when the permission is refused.
 export const canPickContact = () => !!(window.AndroidBridge && AndroidBridge.contactPick);
-export function pickPhoneContact(done) {
-  const give = (name, number) => { try { done(name || '', number || ''); } catch (e) { console.warn(e); } };
+export function pickPhoneContact(done, { multi = false } = {}) {
+  const give = (name, number) => { try { multi ? done([[name || '', number || '']]) : done(name || '', number || ''); } catch (e) { console.warn(e); } };
   window.onContactPicked = give;
   window.onContactsList = async (json) => {
     let list = null; try { list = JSON.parse(json); } catch { /* denied or failed */ }
@@ -169,14 +169,21 @@ export function pickPhoneContact(done) {
     const { modal } = await import('./ui.js');
     const q = h('input', { class: 'search', placeholder: 'Search name or number' }); const box = h('div', { class: 'plist' });
     let close;
-    const draw = () => {
+    let draw = () => {
       const t = q.value.trim().toLowerCase(), d = t.replace(/\D/g, '');
       const f = list.filter(([n, no]) => !t || n.toLowerCase().includes(t) || (d.length >= 2 && no.replace(/\D/g, '').includes(d))).slice(0, 80);
       box.replaceChildren(...(f.length ? f.map(([n, no]) => h('button', { type: 'button', class: 'prd', onclick: () => { close(); give(n, no); } },
         h('div', { class: 'pd-main' }, h('b', {}, n || no), h('small', {}, no)))) : [h('div', { class: 'empty' }, 'No contact found')]));
     };
-    q.addEventListener('input', draw);
-    close = modal('Phone contacts', h('div', {}, q, box)); draw(); setTimeout(() => q.focus(), 50);
+    q.addEventListener('input', () => draw());
+    const picked = new Map(); const go = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { close(); try { done([...picked.values()]); } catch (e) { console.warn(e); } } }, 'Add');
+    if (multi) { // tick several people, then add them all at once
+      const rowOf = ([n, no]) => { const tick = h('span', { style: 'font-size:1.4em;flex:none;width:1.4em;color:var(--g)' }, picked.has(no) ? '☑' : '☐');
+        return h('button', { type: 'button', class: 'prd', onclick: () => { picked.has(no) ? picked.delete(no) : picked.set(no, [n, no]); tick.textContent = picked.has(no) ? '☑' : '☐'; go.hidden = !picked.size; go.textContent = 'Add ' + picked.size + ' ' + (picked.size === 1 ? 'person' : 'people'); } },
+          tick, h('div', { class: 'pd-main' }, h('b', {}, n || no), h('small', {}, no))); };
+      draw = () => { const t = q.value.trim().toLowerCase(), d = t.replace(/\D/g, ''); const f = list.filter(([n, no]) => !t || n.toLowerCase().includes(t) || (d.length >= 2 && no.replace(/\D/g, '').includes(d))).slice(0, 120); box.replaceChildren(...(f.length ? f.map(rowOf) : [h('div', { class: 'empty' }, 'No contact found')])); };
+    }
+    close = modal('Phone contacts', h('div', {}, q, go, box)); draw(); setTimeout(() => q.focus(), 50);
   };
   try { if (AndroidBridge.contactList) AndroidBridge.contactList(); else AndroidBridge.contactPick(); } catch { /* not the Android app */ }
 }

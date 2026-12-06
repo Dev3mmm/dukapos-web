@@ -315,3 +315,6 @@ main{overflow-x:hidden}
 @keyframes spUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .login-logo{width:84px;height:84px;object-fit:contain;border-radius:20px;background:#fff;margin:0 auto;box-shadow:0 6px 20px rgba(10,122,75,.15);animation:spPop .6s ease both}
 .login h1{font-size:1.5em;margin:.1em 0;color:var(--gd)}
+
+.topwrap{display:block}.paybar{background:#fff3cd;color:#5a4300;border-bottom:2px solid #e0b100;padding:.55em .9em;font-size:.95em;cursor:pointer}.paybar b{color:#3a2c00}.paybar:active{background:#ffe9a0}
+.sugg{display:flex;flex-wrap:wrap;gap:.35em;align-items:center;margin:.3em 0}.sugg small{width:100%;color:var(--mut)}

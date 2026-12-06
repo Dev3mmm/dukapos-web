@@ -1,5 +1,5 @@
 // Shared UI pieces: modal, form fields, sub-tabs.
-import { h } from './util.js';
+import { h, canPickContact, pickPhoneContact } from './util.js';
 
 export function modal(title, body, { wide = false, onClose } = {}) {
   const close = () => { wrap.remove(); onClose && onClose(); };
@@ -88,3 +88,9 @@ export function gotoSettings(id) {
   setTimeout(step, 150);
 }
 export const settingsLink = (text, id) => h('button', { class: 'link', type: 'button', onclick: () => gotoSettings(id) }, text);
+
+// "From phone contacts" button for a phone + name pair (only inside the Android app). Fills the phone, and the name when it is still empty.
+export function contactBtn(phone, name) {
+  if (!canPickContact()) return null;
+  return h('button', { type: 'button', class: 'link', onclick: () => pickPhoneContact((n, no) => { phone.value = no; if (name && !name.value) name.value = n; phone.dispatchEvent(new Event('input')); }) }, 'Choose from phone contacts');
+}

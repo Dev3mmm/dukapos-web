@@ -1,14 +1,14 @@
 // Suppliers (a shop can have 5 or 100): who supplies what, and one-tap order texts when stock runs low.
 import * as C from '../core.js';
 import { h, toast, showPhone, num, money } from '../util.js';
-import { modal, field, inp, confirmBox } from '../ui.js';
+import { modal, field, inp, confirmBox, contactBtn } from '../ui.js';
 
 export function supplierForm(s0, done) {
   const s = { ...(s0 || {}) };
   const name = inp({ value: s.name || '', placeholder: 'e.g. Mama Njeri Wholesalers' });
   const phone = inp({ type: 'tel', inputmode: 'tel', value: s.phone ? showPhone(s.phone) : '', placeholder: '07xx xxx xxx' });
   const note = inp({ value: s.note || '', placeholder: 'What they supply (optional)' });
-  const close = modal(s.id ? 'Edit supplier' : 'New supplier', h('div', {}, field('Name', name), field('Phone (we text orders here)', phone), field('Note', note),
+  const close = modal(s.id ? 'Edit supplier' : 'New supplier', h('div', {}, field('Name', name), field('Phone (we text orders here)', phone), contactBtn(phone, name), field('Note', note),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
       try { Object.assign(s, { name: name.value, phone: phone.value, note: note.value }); const saved = await C.saveSupplier(s); close(); toast('Supplier saved'); done && done(saved); } catch (e) { toast(e.message); }
     } }, 'Save'))));

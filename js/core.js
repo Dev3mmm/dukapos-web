@@ -852,7 +852,18 @@ export async function ingestMpesa(text, ts = Date.now(), from = '') {
   const rec = { id: m.code, ...m, ts, status: 'unmatched', updatedAt: ts, _dirty: 1 };
   if (m.channel !== 'mpesa') delete rec.raw;
   await db.put('mpesa', rec);
+  try { await autoMatchSale(rec); } catch (e) { console.warn(e); }
+  if (typeof window !== 'undefined' && window.dukaPayBar) window.dukaPayBar();
   return rec;
+}
+// A sale taken as M-Pesa/bank in the last 6 hours with no code typed, for exactly this amount: attach the payment to it without asking.
+async function autoMatchSale(rec) {
+  const k = rec.channel === 'bank' ? 'bank' : 'mpesa';
+  const hits = (await db.all('sales')).filter((s) => !s.voided && !s.mpesaRef && !s.payMatched && s.ts > rec.ts - 6 * 3600000 && s.ts < rec.ts + 3600000 && Math.abs((s.pay && s.pay[k] || 0) - rec.amount) < 0.5);
+  if (hits.length !== 1) return;
+  const sale = hits[0]; sale.mpesaRef = rec.code; sale.payMatched = 1; sale.updatedAt = Date.now(); sale._dirty = 1;
+  await db.put('sales', sale);
+  rec.status = 'used'; rec.saleNo = sale.no; rec.auto = 1; rec.updatedAt = Date.now(); rec._dirty = 1; await db.put('mpesa', rec);
 }
 export async function addStkReceipt({ code, amount, phone }) {
   if (!code || await db.get('mpesa', code)) return;

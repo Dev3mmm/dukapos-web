@@ -7,7 +7,7 @@ import * as C from './core.js';
 import * as Sync from './sync.js';
 import * as db from './db.js';
 import { t } from './i18n.js';
-import { h, $, toast, openLink } from './util.js';
+import { h, $, toast, openLink, money } from './util.js';
 import { inp } from './ui.js';
 
 const TABS = [
@@ -19,10 +19,18 @@ const TABS = [
 ];
 const app = $('#app');
 window.dukaGo = (k, sub) => go(k, sub);
+// The green strip under the top bar: money that reached this phone and has no answer yet ("what was this for?").
+window.dukaPayBar = async () => {
+  const bar = document.getElementById('paybar'); if (!bar) return;
+  if (!C.can('sell') || C.S.role === 'loader') { bar.hidden = true; return; }
+  const un = await C.unmatchedMpesa(24 * 7); const tot = un.reduce((a, x) => a + x.amount, 0);
+  bar.hidden = !un.length;
+  if (un.length) bar.replaceChildren(h('b', {}, un.length === 1 ? money(un[0].amount) + ' just came in' : un.length + ' payments came in (' + money(tot) + ')'), h('span', {}, ' · What was ' + (un.length === 1 ? 'it' : 'they') + ' for? Tap to answer'));
+};
 // Where a phone notification takes you when tapped.
 window.dukaRoute = (r) => {
   if (r === 'messages') go('more', 'messages'); else if (r === 'sms') go('more', 'outbox'); else if (r === 'orders') go('more', 'online');
-  else if (r === 'losses') { window.__moneyView = 'losses'; go('money'); } else if (r === 'stock') { window.__stockFilter = 'exp'; go('stock'); } else showAlerts();
+  else if (r === 'received') { import('./views/explain.js').then((m) => m.explainList()); } else if (r === 'losses') { window.__moneyView = 'losses'; go('money'); } else if (r === 'stock') { window.__stockFilter = 'exp'; go('stock'); } else showAlerts();
 };
 let current = 'sell';
 let deferredInstall;
@@ -35,7 +43,7 @@ async function go(key, sub) {
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.k === key));
   const main = $('#main'); main.replaceChildren(h('div', { class: 'empty' }, 'Loading...'));
   try { const mod = await tab[2](); main.replaceChildren(await mod.render(sub)); } catch (e) { main.replaceChildren(h('div', { class: 'empty bad' }, 'Something went wrong: ' + e.message)); console.error(e); }
-  main.scrollTop = 0;
+  main.scrollTop = 0; if (window.dukaPayBar) window.dukaPayBar();
 }
 
 function shell() {
@@ -53,9 +61,11 @@ function shell() {
   if (deferredInstall) inst.hidden = false;
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; inst.hidden = false; });
   app.replaceChildren(
+    h('div', { class: 'topwrap' },
     h('header', { class: 'top' }, h('b', { class: 'brand', id: 'brand' }, ...brandBits()), h('span', { class: 'role' }, C.S.user ? C.S.user.name : C.S.role), net, inst,
       h('button', { id: 'bell', class: 'bell', hidden: true, title: 'Needs your attention', onclick: () => showAlerts() }, '0'),
       h('button', { class: 'btn sm ghost', onclick: () => location.reload() }, t('Lock'))),
+    h('div', { id: 'paybar', class: 'paybar', hidden: true, role: 'button', onclick: async () => { (await import('./views/explain.js')).explainList(); } })),
     h('main', { id: 'main' }), nav,
     h('footer', { class: 'credit' }, 'Built and maintained by Dev3mmm · ', h('a', { href: 'https://mtandaokonnect.agency', onclick: (e) => { e.preventDefault(); openLink('https://mtandaokonnect.agency'); } }, 'Mtandao Konnect'), ' · ', h('a', { href: 'https://wa.me/254748440645', onclick: (e) => { e.preventDefault(); openLink('https://wa.me/254748440645?text=' + encodeURIComponent('Hello Mtandao Konnect, I use DukaPOS and need help.')); } }, 'DM or WhatsApp us')));
 }
@@ -127,7 +137,7 @@ async function background() {
 }
 
 // Callbacks used by the Android wrapper.
-window.onMpesaSms = async (text, ts, from) => { const r = await C.ingestMpesa(text, ts || Date.now(), from || ''); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast((r.source || 'M-Pesa') + ' ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); } };
+window.onMpesaSms = async (text, ts, from) => { const r = await C.ingestMpesa(text, ts || Date.now(), from || ''); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast((r.source || 'M-Pesa') + ' ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); window.dukaPayBar(); if (C.can('sell') && C.S.role !== 'loader' && current !== 'sell' && !document.querySelector('.modal-wrap')) (await import('./views/explain.js')).explainPayment(r); } };
 window.onSmsResult = (id, ok, err) => C.smsResult(id, ok, err);
 window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, text); };
 

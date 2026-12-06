@@ -1,0 +1,107 @@
+// "What was this payment for?" Every M-Pesa, bank or SACCO payment that reaches this phone can be explained in a few taps:
+// pick what was sold (one or several items, each with its own price, so one payment can cover a bulb set and a cover), and the sale is recorded and the stock goes down.
+import * as C from '../core.js';
+import * as db from '../db.js';
+import { h, money, num, toast, showPhone, dateStr, timeStr, isoDate } from '../util.js';
+import { modal, inp } from '../ui.js';
+
+const key = (m) => (m.channel === 'bank' ? 'bank' : 'mpesa');
+const who = (m) => (m.name || (m.phone ? showPhone(m.phone) : '') || m.source || m.code);
+
+export async function pendingPayments() { return C.unmatchedMpesa(24 * 7); }
+
+// The list of payments still waiting for an answer. One payment goes straight to its question.
+export async function explainList() {
+  const list = await pendingPayments();
+  if (list.length === 1) return explainPayment(list[0]);
+  const box = h('div', {});
+  let close;
+  const draw = async () => {
+    const un = await pendingPayments();
+    box.replaceChildren(...(un.length ? un.map((m) => h('button', { type: 'button', class: 'prd', onclick: () => { close(); explainPayment(m, () => explainList()); } },
+      h('div', { class: 'pd-main' }, h('b', {}, who(m)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
+      h('div', { class: 'pd-price' }, h('b', {}, money(m.amount))), h('span', { class: 'pd-add', 'aria-hidden': 'true' }, '›')))
+      : [h('div', { class: 'empty' }, 'Nothing to explain. Every payment has an answer.')]));
+  };
+  close = modal('Payments to explain', box); await draw();
+}
+
+export function explainPayment(m, done) {
+  const lines = []; let close; let restMode = 'cash';
+  const cph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx', value: m.phone ? showPhone(m.phone) : '' }); const cnm = inp({ placeholder: 'Name', value: m.name || '' }); const cdate = inp({ type: 'date', value: isoDate(Date.now() + 7 * 86400000) });
+  const creditBox = h('div', { class: 'credrow' });
+  const q = inp({ class: 'search', placeholder: 'What was sold? Search the product' });
+  const sug = h('div', { class: 'sugg' }); const hits = h('div', { class: 'chips scroll' }); const list = h('div', {}); const sum = h('div', { class: 'payinfo' });
+  const total = () => lines.reduce((a, l) => a + num(l.price) * num(l.qty), 0);
+  const add = (p) => { lines.push(p ? { pid: p.id, name: p.name, price: C.priceOf(p), cost: p.cost || 0, qty: 1, vat: p.vat || 'B' } : { pid: null, name: q.value.trim() || 'Other', price: 0, cost: 0, qty: 1, vat: 'B' }); q.value = ''; hits.replaceChildren(); draw(); };
+  q.addEventListener('input', () => {
+    const w = q.value.trim(); if (!w) { hits.replaceChildren(); return; }
+    hits.replaceChildren(...C.findProducts(w, 8).map((p) => h('button', { type: 'button', class: 'chip hot', onclick: () => add(p) }, p.name + ' · ' + money(C.priceOf(p)))),
+      h('button', { type: 'button', class: 'chip', onclick: () => add(null) }, 'Not in my stock list: "' + w + '"'));
+  });
+  function draw() {
+    list.replaceChildren(...lines.map((l, i) => h('div', { class: 'prow' },
+      h('div', { class: 'pmain' }, h('b', {}, l.name), h('small', {}, l.pid ? 'in stock list' : 'not in stock list')),
+      inp({ type: 'number', inputmode: 'numeric', value: l.qty, style: 'width:3.6em', 'aria-label': 'Quantity', oninput: (e) => { l.qty = Math.max(1, num(e.target.value) || 1); sumUp(); } }),
+      inp({ type: 'number', inputmode: 'decimal', value: l.price || '', placeholder: 'Price', style: 'width:6em', 'aria-label': 'Price', oninput: (e) => { l.price = num(e.target.value); sumUp(); } }),
+      h('button', { type: 'button', class: 'btn sm ghost', 'aria-label': 'Remove', onclick: () => { lines.splice(i, 1); draw(); } }, '×'))));
+    sumUp();
+  }
+  const dayChip = (label, n) => h('button', { type: 'button', class: 'chip', onclick: () => { cdate.value = isoDate(Date.now() + n * 86400000); } }, label);
+  creditBox.append(h('small', {}, 'Who owes the rest, and when will they pay?'), h('div', { class: 'grid2' }, cph, cnm), h('div', { class: 'row' }, dayChip('Tomorrow', 1), dayChip('3 days', 3), dayChip('1 week', 7), dayChip('2 weeks', 14)), cdate);
+  function sumUp() {
+    const t = total(), d = Math.round((t - m.amount) * 100) / 100; const ok = lines.length && d > -0.5;
+    sum.replaceChildren(
+      h('div', { class: 'rl' }, h('span', {}, 'Items add up to'), h('b', {}, money(t))),
+      h('div', { class: 'rl' }, h('span', {}, 'Payment received'), h('b', {}, money(m.amount))),
+      !lines.length ? h('small', {}, 'Pick what the customer bought. Add several items if one payment covered more than one thing.')
+        : Math.abs(d) < 0.5 ? h('small', { class: 'ok' }, 'The payment covers the items exactly.')
+          : d > 0 ? h('div', {}, h('small', {}, money(d) + ' more than the payment. The rest:'),
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'chip' + (restMode === 'cash' ? ' on' : ''), onclick: () => { restMode = 'cash'; sumUp(); } }, 'Paid in cash'), h('button', { type: 'button', class: 'chip' + (restMode === 'credit' ? ' on' : ''), onclick: () => { restMode = 'credit'; sumUp(); } }, 'Will pay later')),
+            restMode === 'credit' ? creditBox : null)
+            : h('div', {}, h('small', { class: 'bad' }, money(-d) + ' of the payment is not placed yet. Change a price or add another item.'),
+              h('div', { class: 'row' }, lines.length === 1 ? h('button', { type: 'button', class: 'chip hot', onclick: () => { lines[0].price = Math.round((m.amount / lines[0].qty) * 100) / 100; draw(); } }, 'Sold for ' + money(m.amount)) : null,
+                h('button', { type: 'button', class: 'chip', onclick: () => { lines.push({ pid: null, name: 'Other', price: -d, cost: 0, qty: 1, vat: 'B' }); draw(); } }, 'Put the rest on "Other"'))));
+    rec.disabled = !ok;
+  }
+  const finish = () => { close(); toast('Done'); window.dukaPayBar && window.dukaPayBar(); if (done) done(); };
+  const rec = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    const t = total(), rest = Math.round((t - m.amount) * 100) / 100;
+    try {
+      const pay = { [key(m)]: m.amount }; const onCredit = rest > 0.5 && restMode === 'credit';
+      if (rest > 0.5) pay[onCredit ? 'credit' : 'cash'] = rest;
+      if (onCredit && !cph.value.trim()) return toast('Add the phone number of the person who will pay the rest');
+      if (onCredit && !cdate.value) return toast('Pick the date they will pay');
+      const cust = onCredit ? { phone: cph.value, name: cnm.value } : m.phone ? { phone: m.phone, name: m.name } : null;
+      const r = await C.makeSale({ items: lines.map((l) => ({ ...l, price: num(l.price), qty: num(l.qty) })), pay, mpesaRef: m.code, refs: m.channel === 'bank' ? { bank: m.code } : {}, customer: cust });
+      if (onCredit && r.customer) await C.setPromise(r.customer.id, new Date(cdate.value + 'T09:00:00').getTime(), false);
+      await C.markMpesa(m.code, 'used', { saleNo: r.sale.no }); toast('Sale recorded, stock updated'); finish();
+    } catch (e) { toast(e.message); }
+  } }, 'Record this sale');
+  const debt = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
+    const ds = await C.debtors(); if (!ds.length) return toast('Nobody owes you right now');
+    const c2 = modal('Whose debt was this?', h('div', {}, ds.map((d) => h('button', { type: 'button', class: 'prd', onclick: async () => { await C.creditPayment(d.id, m.amount, key(m), m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); c2(); toast('Debt payment recorded'); finish(); } },
+      h('div', { class: 'pd-main' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, 'owes ' + money(d.balance)))))));
+  } }, 'It paid a debt');
+  const skip = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); finish(); } }, 'Not for the shop');
+  close = modal('What was this payment for?', h('div', {},
+    h('div', { class: 'payinfo' }, h('b', {}, money(m.amount) + ' from ' + who(m)), h('small', { style: 'display:block' }, (m.source || 'M-Pesa') + ' · ' + m.code + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
+    sug, q, hits, list, sum, h('div', { class: 'row end' }, skip, debt, rec)));
+  draw(); suggest();
+  // Likely answers, one tap each: a debtor with the same phone, products that cost exactly this amount, two products that add up to it, what this phone bought last time.
+  async function suggest() {
+    const out = [];
+    const d = await C.debtorForMpesa(m);
+    if (d) out.push(h('button', { type: 'button', class: 'chip hot', onclick: async () => { await C.creditPayment(d.id, m.amount, key(m), m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); toast('Debt payment recorded'); finish(); } }, 'Payment of debt: ' + (d.name || showPhone(d.phone)) + ' owes ' + money(d.balance)));
+    const ps = C.S.products.filter((p) => !p.deleted && p.price > 0);
+    const exact = ps.filter((p) => Math.abs(C.priceOf(p) - m.amount) < 0.5).slice(0, 4);
+    exact.forEach((p) => out.push(h('button', { type: 'button', class: 'chip hot', onclick: () => add(p) }, p.name + ' · ' + money(C.priceOf(p)))));
+    if (!exact.length && ps.length <= 600) {
+      const pairs = []; const a = ps.slice().sort((x, y) => C.priceOf(x) - C.priceOf(y));
+      for (let i = 0; i < a.length && pairs.length < 3; i++) for (let j = i + 1; j < a.length && pairs.length < 3; j++) { const t = C.priceOf(a[i]) + C.priceOf(a[j]); if (Math.abs(t - m.amount) < 0.5) pairs.push([a[i], a[j]]); else if (t > m.amount) break; }
+      pairs.forEach(([x, y]) => out.push(h('button', { type: 'button', class: 'chip', onclick: () => { add(x); add(y); } }, x.name + ' + ' + y.name)));
+    }
+    if (m.phone) { const c = await C.customerByPhone(m.phone); if (c) { const l = (await db.all('sales')).filter((x) => !x.voided && x.customerId === c.id).sort((x, y) => y.ts - x.ts)[0]; if (l) l.items.slice(0, 2).forEach((i) => { const p = C.S.byId.get(i.pid); if (p) out.push(h('button', { type: 'button', class: 'chip', onclick: () => add(p) }, 'Bought before: ' + p.name)); }); } }
+    sug.replaceChildren(...(out.length ? [h('small', {}, 'Looks like:'), ...out] : []));
+  }
+}

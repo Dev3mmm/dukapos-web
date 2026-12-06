@@ -2,7 +2,7 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, money, num, toast, dateStr, timeStr, showPhone, normPhone, printDocument } from '../util.js';
-import { modal, field, inp, sel, confirmBox } from '../ui.js';
+import { modal, field, inp, sel, confirmBox, contactBtn } from '../ui.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -34,7 +34,7 @@ function show(q, after) {
 export function saveQuoteDialog(cart, discount, level, done) {
   const name = inp({ placeholder: 'Customer or garage name' }); const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx (to send it on WhatsApp)' });
   const kind = sel([['Quotation', 'Quotation (price offer)'], ['Invoice', 'Invoice (to be paid)']], 'Quotation'); const days = inp({ type: 'number', value: 7, min: 1 }); const note = inp({ placeholder: 'Note on the document (optional)' });
-  const close = modal('Make a quotation or invoice', h('div', {}, field('Type', kind), field('For', name), field('Phone', phone), field('Valid for (days)', days), field('Note', note),
+  const close = modal('Make a quotation or invoice', h('div', {}, field('Type', kind), field('For', name), field('Phone', phone), contactBtn(phone, name), field('Valid for (days)', days), field('Note', note),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
       try {
         const ph = phone.value.trim() ? normPhone(phone.value) : ''; if (phone.value.trim() && !ph) throw new Error('Phone number looks wrong');

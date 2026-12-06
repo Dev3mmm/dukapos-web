@@ -4,6 +4,7 @@ import { h, money, showPhone, dateStr, timeStr, download, csvCell } from '../uti
 import { showSellerSales } from './team.js';
 import { productReport, expiring } from '../report.js';
 import { modal } from '../ui.js';
+import { explainPayment } from './explain.js';
 
 let sel = 0;
 let view = 'overview';
@@ -123,7 +124,7 @@ export async function render() {
     const drawList = () => list.replaceChildren(...all.filter((m) => !only || (m.source || 'M-Pesa') === only).slice(0, 100).map((m) => h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status === 'unmatched' ? 'not matched' : m.status)),
-      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
+      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => explainPayment(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
     drawList();
     return h('div', {},
       h('div', { class: 'kpis' },
