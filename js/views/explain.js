@@ -4,6 +4,7 @@ import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, money, num, toast, showPhone, dateStr, timeStr, isoDate } from '../util.js';
 import { modal, inp } from '../ui.js';
+import { pickCustomer } from './custpick.js';
 
 const key = (m) => (m.channel === 'bank' ? 'bank' : 'mpesa');
 const who = (m) => (m.name || (m.phone ? showPhone(m.phone) : '') || m.source || m.code);
@@ -29,6 +30,13 @@ export async function explainList() {
 
 export function explainPayment(m, done) {
   const lines = []; let close; let restMode = 'cash';
+  // Part of one payment can pay a debt (even one that was never written down): the items take the rest.
+  const dp = { c: null, amt: 0 }; const appl = () => Math.max(0, Math.round((m.amount - dp.amt) * 100) / 100);
+  const dAmt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much of it paid the debt' }); const dWho = h('small', {}, 'Some of it paid a debt? Choose who.');
+  dAmt.addEventListener('input', () => { dp.amt = Math.min(num(dAmt.value), m.amount); sumUp(); });
+  const debtPart = h('div', { class: 'credrow' }, dWho, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer(async (c) => {
+    dp.c = c; const b = await C.customerBalance(c.id); dWho.textContent = (c.name || showPhone(c.phone)) + (b > 0.5 ? ' owes ' + money(b) : ' owes nothing recorded (add what they took in Credit book first)');
+    if (!num(dAmt.value) && b > 0.5) { dAmt.value = Math.min(b, m.amount); dp.amt = num(dAmt.value); } sumUp(); }) }, '+ Part paid a debt'), dAmt));
   const cph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx', value: m.phone ? showPhone(m.phone) : '' }); const cnm = inp({ placeholder: 'Name', value: m.name || '' }); const cdate = inp({ type: 'date', value: isoDate(Date.now() + 7 * 86400000) });
   const creditBox = h('div', { class: 'credrow' });
   const q = inp({ class: 'search', placeholder: 'What was sold? Search the product' });
@@ -51,32 +59,37 @@ export function explainPayment(m, done) {
   const dayChip = (label, n) => h('button', { type: 'button', class: 'chip', onclick: () => { cdate.value = isoDate(Date.now() + n * 86400000); } }, label);
   creditBox.append(h('small', {}, 'Who owes the rest, and when will they pay?'), h('div', { class: 'grid2' }, cph, cnm), h('div', { class: 'row' }, dayChip('Tomorrow', 1), dayChip('3 days', 3), dayChip('1 week', 7), dayChip('2 weeks', 14)), cdate);
   function sumUp() {
-    const t = total(), d = Math.round((t - m.amount) * 100) / 100; const ok = lines.length && d > -0.5;
+    const t = total(), d = Math.round((t - appl()) * 100) / 100; const ok = (lines.length || dp.amt > 0) && d > -0.5;
     sum.replaceChildren(
       h('div', { class: 'rl' }, h('span', {}, 'Items add up to'), h('b', {}, money(t))),
       h('div', { class: 'rl' }, h('span', {}, 'Payment received'), h('b', {}, money(m.amount))),
-      !lines.length ? h('small', {}, 'Pick what the customer bought. Add several items if one payment covered more than one thing.')
+      dp.amt > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Paid the debt of ' + (dp.c ? dp.c.name || showPhone(dp.c.phone) : '?')), h('b', {}, money(dp.amt))) : null,
+      !lines.length && !dp.amt ? h('small', {}, 'Pick what the customer bought. Add several items if one payment covered more than one thing.')
         : Math.abs(d) < 0.5 ? h('small', { class: 'ok' }, 'The payment covers the items exactly.')
           : d > 0 ? h('div', {}, h('small', {}, money(d) + ' more than the payment. The rest:'),
             h('div', { class: 'row' }, h('button', { type: 'button', class: 'chip' + (restMode === 'cash' ? ' on' : ''), onclick: () => { restMode = 'cash'; sumUp(); } }, 'Paid in cash'), h('button', { type: 'button', class: 'chip' + (restMode === 'credit' ? ' on' : ''), onclick: () => { restMode = 'credit'; sumUp(); } }, 'Will pay later')),
             restMode === 'credit' ? creditBox : null)
             : h('div', {}, h('small', { class: 'bad' }, money(-d) + ' of the payment is not placed yet. Change a price or add another item.'),
-              h('div', { class: 'row' }, lines.length === 1 ? h('button', { type: 'button', class: 'chip hot', onclick: () => { lines[0].price = Math.round((m.amount / lines[0].qty) * 100) / 100; draw(); } }, 'Sold for ' + money(m.amount)) : null,
+              h('div', { class: 'row' }, lines.length === 1 ? h('button', { type: 'button', class: 'chip hot', onclick: () => { lines[0].price = Math.round((appl() / lines[0].qty) * 100) / 100; draw(); } }, 'Sold for ' + money(appl())) : null,
                 h('button', { type: 'button', class: 'chip', onclick: () => { lines.push({ pid: null, name: 'Other', price: -d, cost: 0, qty: 1, vat: 'B' }); draw(); } }, 'Put the rest on "Other"'))));
     rec.disabled = !ok;
   }
   const finish = () => { close(); toast('Done'); window.dukaPayBar && window.dukaPayBar(); if (done) done(); };
   const rec = h('button', { type: 'button', class: 'btn', onclick: async () => {
-    const t = total(), rest = Math.round((t - m.amount) * 100) / 100;
+    const t = total(), rest = Math.round((t - appl()) * 100) / 100;
     try {
-      const pay = { [key(m)]: m.amount }; const onCredit = rest > 0.5 && restMode === 'credit';
+      if (dp.amt > 0 && !dp.c) return toast('Choose who paid the debt');
+      if (dp.amt > 0) { const b = await C.customerBalance(dp.c.id); if (dp.amt > b + 0.5) return toast((dp.c.name || showPhone(dp.c.phone)) + ' owes only ' + money(Math.max(0, b))); }
+      if (!lines.length) { await C.creditPayment(dp.c.id, dp.amt, key(m), m.code); await C.markMpesa(m.code, 'used', { debtor: dp.c.id }); toast('Debt payment recorded'); return finish(); }
+      const pay = { [key(m)]: appl() }; const onCredit = rest > 0.5 && restMode === 'credit';
       if (rest > 0.5) pay[onCredit ? 'credit' : 'cash'] = rest;
       if (onCredit && !cph.value.trim()) return toast('Add the phone number of the person who will pay the rest');
       if (onCredit && !cdate.value) return toast('Pick the date they will pay');
       const cust = onCredit ? { phone: cph.value, name: cnm.value } : m.phone ? { phone: m.phone, name: m.name } : null;
       const r = await C.makeSale({ items: lines.map((l) => ({ ...l, price: num(l.price), qty: num(l.qty) })), pay, mpesaRef: m.code, refs: m.channel === 'bank' ? { bank: m.code } : {}, customer: cust });
       if (onCredit && r.customer) await C.setPromise(r.customer.id, new Date(cdate.value + 'T09:00:00').getTime(), false);
-      await C.markMpesa(m.code, 'used', { saleNo: r.sale.no }); toast('Sale recorded, stock updated'); finish();
+      if (dp.amt > 0) await C.creditPayment(dp.c.id, dp.amt, key(m), m.code);
+      await C.markMpesa(m.code, 'used', { saleNo: r.sale.no, ...(dp.amt > 0 ? { debtor: dp.c.id } : {}) }); toast(dp.amt > 0 ? 'Sale and debt payment recorded' : 'Sale recorded, stock updated'); finish();
     } catch (e) { toast(e.message); }
   } }, 'Record this sale');
   const debt = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
@@ -87,7 +100,7 @@ export function explainPayment(m, done) {
   const skip = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); finish(); } }, 'Not for the shop');
   close = modal('What was this payment for?', h('div', {},
     h('div', { class: 'payinfo' }, h('b', {}, money(m.amount) + ' from ' + who(m)), h('small', { style: 'display:block' }, (m.source || 'M-Pesa') + ' · ' + m.code + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
-    sug, q, hits, list, sum, h('div', { class: 'row end' }, skip, debt, rec)));
+    sug, q, hits, list, debtPart, sum, h('div', { class: 'row end' }, skip, debt, rec)));
   draw(); suggest();
   // Likely answers, one tap each: a debtor with the same phone, products that cost exactly this amount, two products that add up to it, what this phone bought last time.
   async function suggest() {

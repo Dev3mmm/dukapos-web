@@ -1,9 +1,9 @@
 import * as C from '../core.js';
 import { t } from '../i18n.js';
-import { h, money, showPhone, dateStr, timeStr, download, csvCell } from '../util.js';
+import { h, money, toast, showPhone, dateStr, timeStr, download, csvCell } from '../util.js';
 import { showSellerSales } from './team.js';
 import { productReport, expiring } from '../report.js';
-import { modal } from '../ui.js';
+import { modal, confirmBox } from '../ui.js';
 import { explainPayment, explainOut } from './explain.js';
 
 let sel = 0;
@@ -124,7 +124,8 @@ export async function render() {
     const drawList = () => list.replaceChildren(...all.filter((m) => !only || (m.source || 'M-Pesa') === only).slice(0, 100).map((m) => h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, (m.dir === 'out' ? 'Sent' + (m.name ? ' to ' + m.name : '') : m.name || 'Unknown') + ' · ' + (m.dir === 'out' ? '-' : '') + money(m.amount)), h('small', {}, (m.dir === 'loan' ? 'Fuliza loan · ' : '') + (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status === 'unmatched' ? 'not matched' : m.status)),
-      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
+      m.status === 'used' && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (!(await confirmBox('Take back what was recorded for this ' + money(m.amount) + '? The sale is cancelled and its stock returns, debt payments are removed. Then you can explain it again.', 'Take back'))) return; try { await C.undoPaymentMatch(m.code); toast('Taken back. Tap What for? to do it again'); render().then((n) => { root.replaceWith(n); }); } catch (e) { toast(e.message); } } }, 'Change'))
+      : m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
     drawList();
     return h('div', {},
       h('div', { class: 'kpis' },

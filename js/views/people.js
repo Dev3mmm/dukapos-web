@@ -274,7 +274,8 @@ async function mpesaPanel() {
     ms.length ? ms.slice(0, 60).map((m) => h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status)),
-      (m.status === 'unmatched' || m.status === 'ignored') && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' },
+      m.status === 'used' && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (!(await confirmBox('Take back what was recorded for this ' + money(m.amount) + '? The sale is cancelled and its stock returns, debt payments are removed.', 'Take back'))) return; try { await C.undoPaymentMatch(m.code); toast('Taken back'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Change'))
+      : (m.status === 'unmatched' || m.status === 'ignored') && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' },
         sg.has(m.code) ? h('button', { class: 'btn sm', onclick: () => paidDebtModal(m, box, sg.get(m.code)) }, 'Match: ' + (sg.get(m.code).name || showPhone(sg.get(m.code).phone)) + (sg.get(m.code).balance > 0.5 ? ' (owes ' + money(sg.get(m.code).balance) + ')' : '')) : null,
         h('button', { class: 'btn sm' + (sg.has(m.code) ? ' ghost' : ''), onclick: () => paidDebtModal(m, box) }, 'Paid a debt'),
         m.status === 'unmatched' ? h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'Ignore')

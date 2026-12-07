@@ -467,7 +467,7 @@ export async function removeOpeningDebt(cid, ts) {
 export async function customerBalance(cid) {
   const cu = await db.get('customers', cid); const opening = ((cu && cu.opening) || []).reduce((a, o) => a + o.amount, 0);
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided);
-  const pays = await db.byIndex('payments', 'customerId', cid);
+  const pays = (await db.byIndex('payments', 'customerId', cid)).filter((p) => !p.voided);
   const owed = sales.reduce((a, s) => a + (s.pay.credit || 0), 0);
   const taken = sales.reduce((a, s) => a + (s.returns || []).filter((r) => r.mode === 'credit').reduce((b, r) => b + r.amount, 0), 0);
   return opening + owed - taken - pays.reduce((a, p) => a + p.amount, 0);
@@ -479,7 +479,7 @@ async function lastCreditBy(cid) {
 }
 export async function creditStory(cid) {
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0);
-  const pays = await db.byIndex('payments', 'customerId', cid); const cu = await db.get('customers', cid);
+  const pays = (await db.byIndex('payments', 'customerId', cid)).filter((p) => !p.voided); const cu = await db.get('customers', cid);
   return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '', opening: true })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no, id: s.id })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
 }
 export async function debtors() {
@@ -634,7 +634,7 @@ export async function recentSales(n = 40) {
 // ---------- money / dashboard ----------
 export async function stats(from, to) {
   const sales = (await db.range('sales', 'ts', from, to - 1)).filter((s) => !s.voided);
-  const pays = await db.range('payments', 'ts', from, to - 1);
+  const pays = (await db.range('payments', 'ts', from, to - 1)).filter((p) => !p.voided);
   const exps = (await db.range('expenses', 'ts', from, to - 1)).filter((e) => !e.deleted);
   const moves = await db.range('stockMoves', 'ts', from, to - 1);
   const r = { sales: 0, count: sales.length, cash: 0, mpesa: 0, card: 0, cheque: 0, bank: 0, credit: 0, collected: { cash: 0, mpesa: 0, card: 0, cheque: 0, bank: 0 }, expenses: 0, expByCat: {}, stockBought: 0, cogs: 0, items: 0, top: {}, cashier: {} };
@@ -821,7 +821,7 @@ export function creditSchedule(c) {
 export async function creditLines(cid) {
   const cu = await db.get('customers', cid);
   const sales = [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, pay: { credit: o.amount }, total: o.amount, items: [{ name: o.note || 'Earlier balance', qty: 1 }] })), ...(await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0)].sort((a, b) => a.ts - b.ts);
-  let repaid = (await db.byIndex('payments', 'customerId', cid)).reduce((a, p) => a + p.amount, 0);
+  let repaid = ((await db.byIndex('payments', 'customerId', cid)).filter((p) => !p.voided)).reduce((a, p) => a + p.amount, 0);
   const out = [];
   for (const s of sales) {
     let owed = s.pay.credit - (s.returns || []).filter((r) => r.mode === 'credit').reduce((a, r) => a + r.amount, 0);
@@ -993,6 +993,15 @@ export async function allMpesa() {
   return all.sort((a, b) => b.ts - a.ts);
 }
 export async function markMpesa(code, status, extra = {}) { const m = await db.get('mpesa', code); Object.assign(m, { status }, extra); await db.put('mpesa', m); }
+// A payment was explained wrongly: take the answer back so it can be explained again. The sale it made is voided (stock returns), debt payments are cancelled, a debt added with it is removed.
+export async function undoPaymentMatch(code) {
+  const m = await db.get('mpesa', code); if (!m) throw new Error('Payment not found'); if (m.status !== 'used') throw new Error('This payment is not matched');
+  if (m.saleNo) { const sale = (await db.all('sales')).find((x) => x.no === m.saleNo && !x.voided); if (sale) await voidSale(sale.id); }
+  for (const p of (await db.all('payments')).filter((x) => x.ref === code && !x.voided)) { p.voided = true; await db.put('payments', p); }
+  if (m.debtor && m.openTs) await removeOpeningDebt(m.debtor, m.openTs);
+  for (const k of ['saleNo', 'debtor', 'openTs']) delete m[k];
+  m.status = 'unmatched'; m.updatedAt = Date.now(); m._dirty = 1; await db.put('mpesa', m); await audit('payment', 'Undid match of ' + m.code + ' ' + ksh(m.amount)); return m;
+}
 // Who is this money from? Saved customer by phone first, else by the sender's name (all words of the shorter name found in the longer one).
 export async function suggestCustomerForPayment(m) {
   let c = m.phone ? await customerByPhone(m.phone) : null;
@@ -1005,10 +1014,10 @@ export async function suggestCustomerForPayment(m) {
 // Money in that pays a debt, even one that was never written down: add what they took (total) first, then the payment. Left over = still owed.
 export async function matchPaymentToDebt(code, cid, { total = 0, note = '' } = {}) {
   const m = await db.get('mpesa', code); if (!m) throw new Error('Payment not found'); if (m.status === 'used') throw new Error('This payment is already matched');
-  if (num(total) > 0) await addOpeningDebt(cid, total, note);
+  let openTs = null; if (num(total) > 0) { const c = await addOpeningDebt(cid, total, note); openTs = c.opening[c.opening.length - 1].ts; }
   else if ((await customerBalance(cid)) <= 0.5) throw new Error('They owe nothing yet. Type what they took and its price.');
   const left = await creditPayment(cid, m.amount, m.channel === 'bank' ? 'bank' : 'mpesa', m.code);
-  await markMpesa(code, 'used', { debtor: cid }); return left;
+  await markMpesa(code, 'used', { debtor: cid, ...(openTs ? { openTs } : {}) }); return left;
 }
 // Is this M-Pesa money probably a debtor paying? Match by phone first.
 export async function debtorForMpesa(m) {
