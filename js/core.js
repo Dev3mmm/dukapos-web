@@ -849,8 +849,8 @@ export async function handleInboundSms(phone, text) {
 export async function ingestMpesa(text, ts = Date.now(), from = '') {
   const m = parseIncoming(text, from); if (!m) return null;
   if (await db.get('mpesa', m.code)) return null;
-  const rec = { id: m.code, ...m, ts, status: 'unmatched', updatedAt: ts, _dirty: 1 };
-  if (m.channel !== 'mpesa') delete rec.raw;
+  const rec = { id: m.code, ...m, ts, status: m.dir === 'loan' ? 'other' : 'unmatched', updatedAt: ts, _dirty: 1 };
+  if (m.channel !== 'mpesa' || m.dir !== 'in') delete rec.raw;
   await db.put('mpesa', rec);
   try { await autoMatchSale(rec); } catch (e) { console.warn(e); }
   if (typeof window !== 'undefined' && window.dukaPayBar) window.dukaPayBar();
@@ -858,6 +858,7 @@ export async function ingestMpesa(text, ts = Date.now(), from = '') {
 }
 // A sale taken as M-Pesa/bank in the last 6 hours with no code typed, for exactly this amount: attach the payment to it without asking.
 async function autoMatchSale(rec) {
+  if ((rec.dir || 'in') !== 'in') return;
   const k = rec.channel === 'bank' ? 'bank' : 'mpesa';
   const hits = (await db.all('sales')).filter((s) => !s.voided && !s.mpesaRef && !s.payMatched && s.ts > rec.ts - 6 * 3600000 && s.ts < rec.ts + 3600000 && Math.abs((s.pay && s.pay[k] || 0) - rec.amount) < 0.5);
   if (hits.length !== 1) return;
@@ -870,7 +871,11 @@ export async function addStkReceipt({ code, amount, phone }) {
   await db.put('mpesa', { id: code, code, amount, name: '', phone: phone || '', ts: Date.now(), status: 'unmatched', source: 'stk' });
 }
 export async function unmatchedMpesa(maxAgeH = 12) {
-  return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
+  return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && (x.dir || 'in') === 'in' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
+}
+// Money sent OUT from this phone (M-Pesa or bank) that nobody has said what it was for yet.
+export async function unmatchedOut(maxAgeH = 24 * 7) {
+  return (await db.all('mpesa')).filter((x) => x.status === 'unmatched' && x.dir === 'out' && x.ts > Date.now() - maxAgeH * 3600000).sort((a, b) => b.ts - a.ts);
 }
 export async function allMpesa() {
   const all = await db.all('mpesa');

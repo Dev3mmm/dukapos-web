@@ -67,18 +67,42 @@ export function parseMpesa(text) {
 // Money-in texts from banks, SACCOs and other wallets (not only M-Pesa). Only credits are kept; debits, OTPs and loan texts are dropped. The bank text itself is not stored (it carries the balance), only amount, reference, name and where it came from.
 const SOURCES = [[/kcb/i, 'KCB'], [/co-?op/i, 'Co-op Bank'], [/equity|eazzy|equitel/i, 'Equity'], [/family ?bank/i, 'Family Bank'], [/absa/i, 'Absa'], [/stanbic/i, 'Stanbic'], [/ncba|nic ?bank/i, 'NCBA'], [/i ?& ?m|im ?bank/i, 'I&M'], [/dtb|diamond/i, 'DTB'], [/airtel/i, 'Airtel Money'], [/t-?kash|telkom/i, 'T-Kash'], [/sacco|stima|mwalimu|police|unaitas|hazina|ukulima|wakulima|kwetu|tower|sheria|kenya ?bankers|harambee/i, 'SACCO'], [/bank/i, 'Bank']];
 const hash36 = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36).toUpperCase(); };
+// What a money text is: money coming IN, a Fuliza loan, or money sent OUT (same rules the Abicasa agent phones use).
+export function textKind(text) {
+  if (/\bfuliza\b/i.test(text)) return 'loan';
+  if (/\bto your (?:account|a\/c|acc)\b/i.test(text)) return 'in';
+  if (/\byou have sent\b/i.test(text)) return 'out';
+  if (/\b(?:received|deposit of|credited)\b/i.test(text)) return 'in';
+  // a paybill or till that collects money: "KES x to OWNER A/C Ref. No. n Via MPESA Ref CODE by PAYER" is money in
+  if (/\bA\/C\s*Ref\.?\s*No\.?[^]*?\bVia\s+M-?PESA\b[^]*?\bby\s+[A-Za-z]/i.test(text)) return 'in';
+  if (/\b(?:sent to|paid to|withdraw\w*|airtime|bought|buy goods|pay bill|paybill|transferred to|sent from|debited|debit alert|dr alert)\b/i.test(text)) return 'out';
+  if (/\b(?:KES|KSh|Kshs?)\.?\s*[0-9,.]+\s+to\s/i.test(text)) return 'out';
+  return 'in';
+}
+const AMT = /(?:KES|KSh|Kshs?|KShs)\.?\s?([\d,]+(?:\.\d{1,2})?)/i;
 export function parseIncoming(text, sender = '') {
-  const m = parseMpesa(text); if (m) return { ...m, channel: 'mpesa', source: 'M-Pesa' };
   const t = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!/\b(credited|credit alert|cr alert|deposit(?:ed)?|received|has received)\b/i.test(t)) return null;
-  if (/\b(debited|debit alert|dr alert|withdr\w*|you have sent|sent to|paid to|purchase|otp|one.?time|verification|pin|loan|airtime|will be|please)\b/i.test(t)) return null;
-  const amt = (t.match(/(?:KES|KSh|Kshs?|KShs)\.?\s?([\d,]+(?:\.\d{1,2})?)/i) || [])[1]; if (!amt) return null;
-  const hay = sender + ' ' + t; const src = SOURCES.find(([re]) => re.test(hay));
-  if (!src && !/\b(account|a\/c|acc|sacco|bank|wallet)\b/i.test(t)) return null;
-  const ref = (t.match(/\b(?:ref(?:erence)?(?:\s*(?:no|number))?|txn(?:\s*id)?|trans(?:action)?\s*(?:id|ref|no)?|receipt|rrn)\s*[:#.-]?\s*([A-Z0-9]{6,20})\b/i) || [])[1];
+  if (t.length < 20) return null;
+  if (/\b(?:transaction failed|failed|cannot complete|could not complete|insufficient funds|balance enquiry|otp|one.?time|verification|password|pin)\b/i.test(t)) return null;
+  const am = t.match(AMT); if (!am) return null; const amount = num(am[1]); if (!(amount >= 10)) return null;
+  const kind = textKind(t); const hay = sender + ' ' + t; const src = SOURCES.find(([re]) => re.test(hay));
+  const code = (t.match(/^([A-Z0-9]{10})\b/) || t.match(/\b([A-Z0-9]{10})\b(?= Confirmed)/) || [])[1];
+  if (kind === 'loan') return { code: code || 'F' + hash36(t), amount, name: 'Fuliza', phone: '', channel: 'mpesa', source: 'M-Pesa', dir: 'loan' };
+  if (kind === 'out') {
+    if (!code && !src && !/\b(m-?pesa|account|a\/c|acc|sacco|bank|wallet)\b/i.test(hay)) return null;
+    const to = (t.match(/\b(?:sent to|paid to|transferred to|buy goods(?: and services)?(?: till)?(?: number)?|bought)\s+(.+?)(?=\s+(?:on|for|at|has been|via)\b|\s+New M-?PESA|\.\s|\.$|$)/i) || [])[1] || '';
+    const ph = (to.match(/(?:\+?254|0)[17]\d{8}/) || [])[0] || '';
+    return { code: (code || 'O' + hash36(t)).toUpperCase(), amount, name: /airtime/i.test(t) ? 'Airtime' : to.replace(ph, '').replace(/\s+/g, ' ').trim().slice(0, 60), phone: ph ? normPhone(ph) : '', channel: src && src[1] !== 'M-Pesa' ? 'bank' : 'mpesa', source: src ? src[1] : 'M-Pesa', dir: 'out', airtime: /airtime/i.test(t) };
+  }
+  const m = parseMpesa(text); if (m) return { ...m, channel: 'mpesa', source: 'M-Pesa', dir: 'in' };
+  if (!/\b(credited|credit alert|cr alert|deposit(?:ed)?|received|has received|payment of|confirmed|transferred)\b/i.test(t)) return null;
+  const known = !!src || /\b(account|a\/c|acc|sacco|bank|wallet)\b/i.test(t);
+  const ref = (t.match(/\b(?:ref(?:erence)?(?:\s*(?:no|number))?|txn(?:\s*id)?|trans(?:action)?\b\s*(?:id|ref|no)?|receipt|rrn)\s*[:#.-]?\s*([A-Z0-9]{6,20})\b/i) || [])[1];
   const from = t.match(/\bfrom\s+([A-Za-z][A-Za-z' .-]{2,40}?)(?=\s+(?:on|via|ref|acc|a\/c|for|at|\d)|[.,;]|$)/i);
   const ph = (t.match(/\b(0\d{9}|254\d{9}|\+254\d{9})\b/) || [])[1];
-  return { code: (ref || ('B' + hash36(t))).toUpperCase(), amount: num(amt), name: from ? from[1].trim() : '', phone: ph ? normPhone(ph) : '', channel: 'bank', source: src ? src[1] : 'Bank' };
+  if (!known && !/[A-Za-z]/.test(sender)) return null; // a private chat from a phone number is never kept
+  // looks like money in but the bank is one we have not seen: kept for the owner, never dropped silently
+  return { code: (ref || ('B' + hash36(t))).toUpperCase(), amount, name: from ? from[1].trim() : '', phone: ph ? normPhone(ph) : '', channel: 'bank', source: known && src ? src[1] : known ? 'Bank' : 'Text not understood', dir: 'in' };
 }
 
 export function toast(msg, ms = 2600) {

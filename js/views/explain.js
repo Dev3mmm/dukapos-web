@@ -8,19 +8,20 @@ import { modal, inp } from '../ui.js';
 const key = (m) => (m.channel === 'bank' ? 'bank' : 'mpesa');
 const who = (m) => (m.name || (m.phone ? showPhone(m.phone) : '') || m.source || m.code);
 
-export async function pendingPayments() { return C.unmatchedMpesa(24 * 7); }
+export async function pendingPayments() { return [...(await C.unmatchedMpesa(24 * 7)), ...(await C.unmatchedOut())].sort((a, b) => b.ts - a.ts); }
 
 // The list of payments still waiting for an answer. One payment goes straight to its question.
 export async function explainList() {
   const list = await pendingPayments();
-  if (list.length === 1) return explainPayment(list[0]);
+  const open = (m, again) => (m.dir === 'out' ? explainOut(m, again) : explainPayment(m, again));
+  if (list.length === 1) return open(list[0]);
   const box = h('div', {});
   let close;
   const draw = async () => {
     const un = await pendingPayments();
-    box.replaceChildren(...(un.length ? un.map((m) => h('button', { type: 'button', class: 'prd', onclick: () => { close(); explainPayment(m, () => explainList()); } },
-      h('div', { class: 'pd-main' }, h('b', {}, who(m)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
-      h('div', { class: 'pd-price' }, h('b', {}, money(m.amount))), h('span', { class: 'pd-add', 'aria-hidden': 'true' }, '›')))
+    box.replaceChildren(...(un.length ? un.map((m) => h('button', { type: 'button', class: 'prd', onclick: () => { close(); open(m, () => explainList()); } },
+      h('div', { class: 'pd-main' }, h('b', {}, who(m)), h('small', {}, (m.dir === 'out' ? 'Sent out · ' : '') + (m.source || 'M-Pesa') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
+      h('div', { class: 'pd-price' }, h('b', { class: m.dir === 'out' ? 'bad' : '' }, (m.dir === 'out' ? '-' : '') + money(m.amount))), h('span', { class: 'pd-add', 'aria-hidden': 'true' }, '›')))
       : [h('div', { class: 'empty' }, 'Nothing to explain. Every payment has an answer.')]));
   };
   close = modal('Payments to explain', box); await draw();
@@ -104,4 +105,32 @@ export function explainPayment(m, done) {
     if (m.phone) { const c = await C.customerByPhone(m.phone); if (c) { const l = (await db.all('sales')).filter((x) => !x.voided && x.customerId === c.id).sort((x, y) => y.ts - x.ts)[0]; if (l) l.items.slice(0, 2).forEach((i) => { const p = C.S.byId.get(i.pid); if (p) out.push(h('button', { type: 'button', class: 'chip', onclick: () => add(p) }, 'Bought before: ' + p.name)); }); } }
     sug.replaceChildren(...(out.length ? [h('small', {}, 'Looks like:'), ...out] : []));
   }
+}
+
+// Money that LEFT this phone: say what it was for (delivery, stock from a supplier, rent ...). It becomes an expense, or a payment to a supplier.
+const OUT_KINDS = ['Delivery / transport', 'Stock bought', 'Rent', 'Salaries / wages', 'Electricity / water', 'Airtime / data', 'Licences / tax', 'Other'];
+export function explainOut(m, done) {
+  let close; let cat = m.airtime ? 'Airtime / data' : ''; let supplier = '';
+  const note = inp({ placeholder: 'Note (optional), e.g. delivery of brake pads to Kasarani', value: m.name ? 'To ' + m.name : '' });
+  const chips = h('div', { class: 'chips' }); const supBox = h('div', {});
+  const finish = () => { close(); window.dukaPayBar && window.dukaPayBar(); if (done) done(); };
+  const drawKinds = () => { chips.replaceChildren(...OUT_KINDS.map((k) => h('button', { type: 'button', class: 'chip' + (cat === k ? ' on' : ''), onclick: () => { cat = k; drawKinds(); drawSup(); } }, k))); };
+  const drawSup = () => {
+    supBox.replaceChildren();
+    if (cat !== 'Stock bought' || !C.S.suppliers.length) return;
+    supBox.append(h('small', {}, 'Was it paid to a supplier you owe? Tap one (it reduces what you owe them):'), h('div', { class: 'chips' }, C.S.suppliers.map((s) => h('button', { type: 'button', class: 'chip' + (supplier === s.id ? ' on' : ''), onclick: () => { supplier = supplier === s.id ? '' : s.id; drawSup(); } }, s.name))));
+  };
+  const save = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    if (!cat) return toast('Pick what it was for');
+    try {
+      if (supplier) await C.addLedgerEntry(supplier, { kind: 'paid', amount: m.amount, note: note.value, ref: m.code });
+      else await C.addExpense({ amount: m.amount, category: cat, note: note.value, mode: key(m), ref: m.code });
+      await C.markMpesa(m.code, 'used', { expense: cat }); toast(supplier ? 'Payment to the supplier recorded' : 'Saved as an expense'); finish();
+    } catch (e) { toast(e.message); }
+  } }, 'Save');
+  const skip = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); finish(); } }, 'Not a shop expense');
+  close = modal('What was this payment for?', h('div', {},
+    h('div', { class: 'payinfo' }, h('b', {}, money(m.amount) + ' sent' + (m.name ? ' to ' + m.name : '')), h('small', { style: 'display:block' }, (m.source || 'M-Pesa') + ' · ' + m.code + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
+    chips, supBox, note, h('div', { class: 'row end' }, skip, save)));
+  drawKinds(); drawSup();
 }

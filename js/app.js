@@ -23,9 +23,9 @@ window.dukaGo = (k, sub) => go(k, sub);
 window.dukaPayBar = async () => {
   const bar = document.getElementById('paybar'); if (!bar) return;
   if (!C.can('sell') || C.S.role === 'loader') { bar.hidden = true; return; }
-  const un = await C.unmatchedMpesa(24 * 7); const tot = un.reduce((a, x) => a + x.amount, 0);
-  bar.hidden = !un.length;
-  if (un.length) bar.replaceChildren(h('b', {}, un.length === 1 ? money(un[0].amount) + ' just came in' : un.length + ' payments came in (' + money(tot) + ')'), h('span', {}, ' · What was ' + (un.length === 1 ? 'it' : 'they') + ' for? Tap to answer'));
+  const un = await C.unmatchedMpesa(24 * 7); const out = await C.unmatchedOut(); const tot = un.reduce((a, x) => a + x.amount, 0); const totOut = out.reduce((a, x) => a + x.amount, 0);
+  bar.hidden = !un.length && !out.length;
+  if (!bar.hidden) bar.replaceChildren(h('b', {}, [un.length ? (un.length === 1 ? money(un[0].amount) + ' came in' : un.length + ' payments came in (' + money(tot) + ')') : '', out.length ? (out.length === 1 ? money(out[0].amount) + ' went out' : out.length + ' payments went out (' + money(totOut) + ')') : ''].filter(Boolean).join(' · ')), h('span', {}, ' · What ' + (un.length + out.length === 1 ? 'was it' : 'were they') + ' for? Tap to answer'));
 };
 // Where a phone notification takes you when tapped.
 window.dukaRoute = (r) => {
@@ -137,7 +137,7 @@ async function background() {
 }
 
 // Callbacks used by the Android wrapper.
-window.onMpesaSms = async (text, ts, from) => { const r = await C.ingestMpesa(text, ts || Date.now(), from || ''); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast((r.source || 'M-Pesa') + ' ' + r.amount + ' from ' + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); window.dukaPayBar(); if (C.can('sell') && C.S.role !== 'loader' && current !== 'sell' && !document.querySelector('.modal-wrap')) (await import('./views/explain.js')).explainPayment(r); } };
+window.onMpesaSms = async (text, ts, from) => { const r = await C.ingestMpesa(text, ts || Date.now(), from || ''); if (r) { dispatchEvent(new CustomEvent('mpesa-in', { detail: r })); toast((r.dir === 'out' ? 'Sent out ' : '') + (r.source || 'M-Pesa') + ' ' + r.amount + (r.dir === 'out' ? ' to ' : ' from ') + (r.name || r.code), 4000); if (current === 'people') go('people', 'mpesa'); window.dukaPayBar(); if (C.can('sell') && C.S.role !== 'loader' && current !== 'sell' && !document.querySelector('.modal-wrap')) { const X = await import('./views/explain.js'); r.dir === 'out' ? X.explainOut(r) : X.explainPayment(r); } } };
 window.onSmsResult = (id, ok, err) => C.smsResult(id, ok, err);
 window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, text); };
 

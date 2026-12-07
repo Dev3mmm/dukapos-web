@@ -4,7 +4,7 @@ import { h, money, showPhone, dateStr, timeStr, download, csvCell } from '../uti
 import { showSellerSales } from './team.js';
 import { productReport, expiring } from '../report.js';
 import { modal } from '../ui.js';
-import { explainPayment } from './explain.js';
+import { explainPayment, explainOut } from './explain.js';
 
 let sel = 0;
 let view = 'overview';
@@ -115,21 +115,22 @@ export async function render() {
   // Every shilling that reached the phone: M-Pesa, banks, SACCOs. Shows which ones are not yet tied to a sale or a debt payment.
   async function receivedView(from, to) {
     const all = (await C.allMpesa()).filter((m) => m.ts >= from && m.ts < to);
-    const live = all.filter((m) => m.status !== 'ignored');
+    const live = all.filter((m) => m.status !== 'ignored' && (m.dir || 'in') === 'in'); const outs = all.filter((m) => m.status !== 'ignored' && m.dir === 'out'); const outTot = outs.reduce((a, m) => a + m.amount, 0);
     const bySrc = new Map(); live.forEach((m) => { const k = m.source || 'M-Pesa'; const o = bySrc.get(k) || { n: 0, amt: 0, open: 0 }; o.n++; o.amt += m.amount; if (m.status === 'unmatched') o.open += m.amount; bySrc.set(k, o); });
     const total = live.reduce((a, m) => a + m.amount, 0), open = live.filter((m) => m.status === 'unmatched').reduce((a, m) => a + m.amount, 0);
     const rows = [...bySrc.entries()].sort((a, b) => b[1].amt - a[1].amt); const max = Math.max(1, ...rows.map(([, v]) => v.amt));
     let only = '';
     const list = h('div', {});
     const drawList = () => list.replaceChildren(...all.filter((m) => !only || (m.source || 'M-Pesa') === only).slice(0, 100).map((m) => h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
+      h('div', { class: 'pmain' }, h('b', {}, (m.dir === 'out' ? 'Sent' + (m.name ? ' to ' + m.name : '') : m.name || 'Unknown') + ' · ' + (m.dir === 'out' ? '-' : '') + money(m.amount)), h('small', {}, (m.dir === 'loan' ? 'Fuliza loan · ' : '') + (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status === 'unmatched' ? 'not matched' : m.status)),
-      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => explainPayment(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
+      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
     drawList();
     return h('div', {},
       h('div', { class: 'kpis' },
         h('div', { class: 'kpi in' }, h('div', { class: 'kh' }, h('small', {}, 'Received on this phone')), h('b', {}, money(total)), h('span', {}, live.length + ' payments')),
-        h('div', { class: 'kpi ' + (open > 0.5 ? 'out' : 'flow') }, h('div', { class: 'kh' }, h('small', {}, 'Not matched to a sale or debt yet')), h('b', {}, money(open)), h('span', {}, 'check these'))),
+        h('div', { class: 'kpi ' + (open > 0.5 ? 'out' : 'flow') }, h('div', { class: 'kh' }, h('small', {}, 'Not matched to a sale or debt yet')), h('b', {}, money(open)), h('span', {}, 'check these')),
+        h('div', { class: 'kpi out' }, h('div', { class: 'kh' }, h('small', {}, 'Sent out from this phone')), h('b', {}, money(outTot)), h('span', {}, outs.length + ' payments'))),
       h('div', { class: 'panel wide' }, h('div', { class: 'ph' }, h('h4', {}, 'Where it came from'),
         h('button', { class: 'btn sm ghost', onclick: () => download('received-money.csv', ['date,time,source,reference,name,phone,amount,status,sale'].concat(all.map((m) => [dateStr(m.ts), timeStr(m.ts), m.source || 'M-Pesa', m.code, m.name, m.phone, m.amount, m.status, m.saleNo || ''].map(csvCell).join(','))).join(String.fromCharCode(10)), 'text/csv') }, 'Download CSV')),
         rows.length ? rows.map(([k, v]) => h('button', { class: 'hbar link-row', onclick: () => { only = only === k ? '' : k; drawList(); } },
