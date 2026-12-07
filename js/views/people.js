@@ -246,14 +246,39 @@ async function offersPanel() {
     } }, t('Send offer'))));
 }
 
+// A payment that arrived and settles a debt: pick the person (phone or name search), say what they took and its price, and the rest is worked out.
+async function paidDebtModal(m, box, c0) {
+  const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx', value: c0 ? showPhone(c0.phone) : (m.phone ? showPhone(m.phone) : '') }); const nm = inp({ placeholder: 'Name', value: c0 ? (c0.name || '') : (m.name || '') });
+  const note = inp({ placeholder: 'What they took, e.g. 2 brake pads' }); const total = inp({ type: 'number', inputmode: 'decimal', placeholder: 'Price of what they took (leave empty if already on their debt)' });
+  const sugg = attachSuggest(ph, nm, await C.allCustomers()); const info = h('div', { class: 'payinfo' });
+  const upd = async () => {
+    const c = ph.value.trim() ? await C.customerByPhone(ph.value) : null; const bal = c ? await C.customerBalance(c.id) : 0; const tot = num(total.value);
+    const left = bal + tot - m.amount;
+    info.replaceChildren(h('span', {}, (c ? (c.name || showPhone(c.phone)) + (bal > 0.5 ? ' already owes ' + money(bal) + '. ' : ' is saved, owes nothing now. ') : 'New person. ') + 'Paid ' + money(m.amount) + ' \u00B7 '),
+      h('b', { class: left > 0.5 ? 'bad' : 'ok' }, left > 0.5 ? 'still owes ' + money(left) : left < -0.5 ? 'paid ' + money(-left) + ' extra' : 'fully paid'));
+  };
+  [ph, nm, total].forEach((e) => e.addEventListener('input', upd)); upd();
+  const close = modal('Payment of ' + money(m.amount) + ' from ' + (m.name || showPhone(m.phone) || 'unknown'), h('div', {},
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; upd(); }) }, 'Search saved customers')),
+    h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, field('What they took (optional)', note), field('Price of what they took (KSh)', total), info,
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
+      const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); const left = await C.matchPaymentToDebt(m.code, c.id, { total: total.value, note: note.value });
+      close(); toast(left > 0.5 ? 'Saved. ' + (c.name || showPhone(c.phone)) + ' still owes ' + money(left) : 'Saved. Fully paid'); box.parentNode.parentNode.refresh();
+    } catch (e) { toast(e.message); } } }, 'Save'))));
+}
 async function mpesaPanel() {
-  const ms = await C.allMpesa(); const box = h('div', {});
+  const ms = await C.allMpesa(); const box = h('div', {}); const sg = new Map();
+  for (const m of ms.slice(0, 60)) if ((m.status === 'unmatched' || m.status === 'ignored') && (m.dir || 'in') === 'in') { const c = await C.suggestCustomerForPayment(m); if (c) sg.set(m.code, c); }
   const paste = h('textarea', { rows: 3, placeholder: 'On a PC or without the Android app: paste an M-Pesa, bank or SACCO message here' });
   add(box, h('div', { class: 'toolbar' }, paste, h('button', { class: 'btn', onclick: async () => { const r = await C.ingestMpesa(paste.value); toast(r ? 'Added ' + money(r.amount) + ' from ' + (r.name || r.code) : 'Not a new M-Pesa received message'); paste.value = ''; box.parentNode.parentNode.refresh(); } }, 'Add')),
     ms.length ? ms.slice(0, 60).map((m) => h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, (m.name || 'Unknown') + ' · ' + money(m.amount)), h('small', {}, (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status)),
-      m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'Ignore')) : null))
+      (m.status === 'unmatched' || m.status === 'ignored') && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' },
+        sg.has(m.code) ? h('button', { class: 'btn sm', onclick: () => paidDebtModal(m, box, sg.get(m.code)) }, 'Match: ' + (sg.get(m.code).name || showPhone(sg.get(m.code).phone)) + (sg.get(m.code).balance > 0.5 ? ' (owes ' + money(sg.get(m.code).balance) + ')' : '')) : null,
+        h('button', { class: 'btn sm' + (sg.has(m.code) ? ' ghost' : ''), onclick: () => paidDebtModal(m, box) }, 'Paid a debt'),
+        m.status === 'unmatched' ? h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'Ignore')
+          : h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'unmatched'); box.parentNode.parentNode.refresh(); } }, 'Un-ignore')) : null))
       : h('div', { class: 'empty' }, 'No payments yet. The Android app adds M-Pesa, bank and SACCO money-in texts by itself.'));
   return box;
 }

@@ -993,6 +993,23 @@ export async function allMpesa() {
   return all.sort((a, b) => b.ts - a.ts);
 }
 export async function markMpesa(code, status, extra = {}) { const m = await db.get('mpesa', code); Object.assign(m, { status }, extra); await db.put('mpesa', m); }
+// Who is this money from? Saved customer by phone first, else by the sender's name (all words of the shorter name found in the longer one).
+export async function suggestCustomerForPayment(m) {
+  let c = m.phone ? await customerByPhone(m.phone) : null;
+  if (!c && m.name) {
+    const w = (t) => String(t || '').toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 1); const a = w(m.name);
+    if (a.length) { const hits = (await db.all('customers')).filter((x) => { const b = w(x.name); if (!b.length) return false; const [s, l] = a.length <= b.length ? [a, b] : [b, a]; return (s.length >= 2 || l.length === 1) && s.every((t) => l.includes(t)); }); if (hits.length === 1) c = hits[0]; }
+  }
+  return c ? { ...c, balance: await customerBalance(c.id) } : null;
+}
+// Money in that pays a debt, even one that was never written down: add what they took (total) first, then the payment. Left over = still owed.
+export async function matchPaymentToDebt(code, cid, { total = 0, note = '' } = {}) {
+  const m = await db.get('mpesa', code); if (!m) throw new Error('Payment not found'); if (m.status === 'used') throw new Error('This payment is already matched');
+  if (num(total) > 0) await addOpeningDebt(cid, total, note);
+  else if ((await customerBalance(cid)) <= 0.5) throw new Error('They owe nothing yet. Type what they took and its price.');
+  const left = await creditPayment(cid, m.amount, m.channel === 'bank' ? 'bank' : 'mpesa', m.code);
+  await markMpesa(code, 'used', { debtor: cid }); return left;
+}
 // Is this M-Pesa money probably a debtor paying? Match by phone first.
 export async function debtorForMpesa(m) {
   if (!m.phone) return null;
