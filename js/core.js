@@ -993,6 +993,44 @@ export async function allMpesa() {
   return all.sort((a, b) => b.ts - a.ts);
 }
 export async function markMpesa(code, status, extra = {}) { const m = await db.get('mpesa', code); Object.assign(m, { status }, extra); await db.put('mpesa', m); }
+// Record the answer to "what was this payment for?": items sold (stock down), the rest paid cash or left on credit, and/or a part that paid a debt.
+export async function recordPaymentMatch(m, { lines = [], restMode = 'cash', cust = null, promise = null, debt = null }) {
+  const key = m.channel === 'bank' ? 'bank' : 'mpesa'; const debtAmt = debt ? num(debt.amt) : 0;
+  if (debtAmt > 0) { if (!debt.cid) throw new Error('Choose who paid the debt'); const b = await customerBalance(debt.cid); if (debtAmt > b + 0.5) throw new Error('They owe only ' + ksh(Math.max(0, b))); }
+  if (!lines.length) { if (!(debtAmt > 0)) throw new Error('Nothing to record'); await creditPayment(debt.cid, debtAmt, key, m.code); await markMpesa(m.code, 'used', { debtor: debt.cid }); return null; }
+  const applied = Math.max(0, Math.round((m.amount - debtAmt) * 100) / 100);
+  const t = lines.reduce((a, l) => a + num(l.price) * num(l.qty), 0); const rest = Math.round((t - applied) * 100) / 100;
+  if (rest < -0.5) throw new Error(ksh(-rest) + ' of the payment is not placed yet');
+  const pay = { [key]: applied }; const onCredit = rest > 0.5 && restMode === 'credit'; if (rest > 0.5) pay[onCredit ? 'credit' : 'cash'] = rest;
+  if (onCredit && !(cust && cust.phone)) throw new Error('Add the phone number of the person who will pay the rest');
+  const r = await makeSale({ items: lines.map((l) => ({ ...l, price: num(l.price), qty: num(l.qty) })), pay, mpesaRef: m.code, refs: m.channel === 'bank' ? { bank: m.code } : {}, customer: cust });
+  if (onCredit && r.customer && promise) await setPromise(r.customer.id, promise, false);
+  if (debtAmt > 0) await creditPayment(debt.cid, debtAmt, key, m.code);
+  await markMpesa(m.code, 'used', { saleNo: r.sale.no, ...(debtAmt > 0 ? { debtor: debt.cid } : {}) }); return r;
+}
+// What was recorded for a matched payment (items, how the rest was paid, debt part), so it can be shown and changed.
+export async function getPaymentMatch(code) {
+  const m = await db.get('mpesa', code); if (!m || m.status !== 'used') return null;
+  const spec = { lines: [], restMode: 'cash', cust: null, promise: null, debt: null };
+  if (m.saleNo) {
+    const sale = (await db.all('sales')).find((x) => x.no === m.saleNo && !x.voided);
+    if (sale) {
+      spec.lines = sale.items.map((i) => ({ ...i }));
+      if ((sale.pay.credit || 0) > 0 && sale.customerId) { const c = await db.get('customers', sale.customerId); spec.restMode = 'credit'; spec.cust = c ? { phone: c.phone, name: c.name } : null; spec.promise = c ? c.promise : null; }
+      else if (sale.customerId) { const c = await db.get('customers', sale.customerId); spec.cust = c ? { phone: c.phone, name: c.name } : null; }
+    }
+  }
+  const pays = (await db.all('payments')).filter((x) => x.ref === code && !x.voided);
+  if (pays.length) { spec.debt = { cid: pays[0].customerId, amt: pays.reduce((a, p) => a + p.amount, 0) }; }
+  return spec;
+}
+// Change an already recorded answer: take the old one back and record the new. If the new one fails, the old one is put back exactly as it was.
+export async function editPaymentMatch(code, spec) {
+  const m = await db.get('mpesa', code); const old = await getPaymentMatch(code); if (!m || !old) throw new Error('This payment is not matched');
+  await undoPaymentMatch(code); const m2 = await db.get('mpesa', code);
+  try { return await recordPaymentMatch(m2, spec); }
+  catch (e) { await recordPaymentMatch(await db.get('mpesa', code), old); throw e; }
+}
 // A payment was explained wrongly: take the answer back so it can be explained again. The sale it made is voided (stock returns), debt payments are cancelled, a debt added with it is removed.
 export async function undoPaymentMatch(code) {
   const m = await db.get('mpesa', code); if (!m) throw new Error('Payment not found'); if (m.status !== 'used') throw new Error('This payment is not matched');
