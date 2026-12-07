@@ -1002,6 +1002,14 @@ export async function undoPaymentMatch(code) {
   for (const k of ['saleNo', 'debtor', 'openTs']) delete m[k];
   m.status = 'unmatched'; m.updatedAt = Date.now(); m._dirty = 1; await db.put('mpesa', m); await audit('payment', 'Undid match of ' + m.code + ' ' + ksh(m.amount)); return m;
 }
+// Fix a received payment that was read or keyed wrongly (name, phone, amount). A matched one must be taken back first.
+export async function editMpesa(code, { name, phone, amount }) {
+  const m = await db.get('mpesa', code); if (!m) throw new Error('Payment not found'); if (m.status === 'used') throw new Error('Take it back with Change first');
+  if (name !== undefined) m.name = String(name).trim();
+  if (phone !== undefined) { const n = String(phone).trim() ? normPhone(phone) : ''; if (String(phone).trim() && !n) throw new Error('Phone number looks wrong'); m.phone = n; }
+  if (amount !== undefined) { if (!(num(amount) > 0)) throw new Error('Amount must be above 0'); m.amount = num(amount); }
+  m.updatedAt = Date.now(); m._dirty = 1; await db.put('mpesa', m); return m;
+}
 // Who is this money from? Saved customer by phone first, else by the sender's name (all words of the shorter name found in the longer one).
 export async function suggestCustomerForPayment(m) {
   let c = m.phone ? await customerByPhone(m.phone) : null;

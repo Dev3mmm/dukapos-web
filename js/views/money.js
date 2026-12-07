@@ -3,7 +3,7 @@ import { t } from '../i18n.js';
 import { h, money, toast, showPhone, dateStr, timeStr, download, csvCell } from '../util.js';
 import { showSellerSales } from './team.js';
 import { productReport, expiring } from '../report.js';
-import { modal, confirmBox } from '../ui.js';
+import { modal, field, inp, confirmBox } from '../ui.js';
 import { explainPayment, explainOut } from './explain.js';
 
 let sel = 0;
@@ -113,6 +113,11 @@ export async function render() {
   }
 
   // Every shilling that reached the phone: M-Pesa, banks, SACCOs. Shows which ones are not yet tied to a sale or a debt payment.
+  function editPay(m) {
+    const nm = inp({ value: m.name || '' }); const ph = inp({ type: 'tel', value: m.phone ? showPhone(m.phone) : '' }); const am = inp({ type: 'number', inputmode: 'decimal', value: m.amount });
+    const close = modal('Edit payment ' + m.code, h('div', {}, field('Name', nm), field('Phone', ph), field('Amount (KSh)', am),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.editMpesa(m.code, { name: nm.value, phone: ph.value, amount: am.value }); close(); toast('Saved'); render().then((n) => { root.replaceWith(n); }); } catch (e) { toast(e.message); } } }, 'Save'))));
+  }
   async function receivedView(from, to) {
     const all = (await C.allMpesa()).filter((m) => m.ts >= from && m.ts < to);
     const live = all.filter((m) => m.status !== 'ignored' && (m.dir || 'in') === 'in'); const outs = all.filter((m) => m.status !== 'ignored' && m.dir === 'out'); const outTot = outs.reduce((a, m) => a + m.amount, 0);
@@ -125,7 +130,8 @@ export async function render() {
       h('div', { class: 'pmain' }, h('b', {}, (m.dir === 'out' ? 'Sent' + (m.name ? ' to ' + m.name : '') : m.name || 'Unknown') + ' · ' + (m.dir === 'out' ? '-' : '') + money(m.amount)), h('small', {}, (m.dir === 'loan' ? 'Fuliza loan · ' : '') + (m.source || 'M-Pesa') + ' · ' + m.code + (m.phone ? ' · ' + showPhone(m.phone) : '') + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts) + (m.saleNo ? ' · sale #' + m.saleNo : ''))),
       h('div', { class: 'pnum' }, h('span', { class: 'tag ' + m.status }, m.status === 'unmatched' ? 'not matched' : m.status)),
       m.status === 'used' && (m.dir || 'in') === 'in' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (!(await confirmBox('Take back what was recorded for this ' + money(m.amount) + '? The sale is cancelled and its stock returns, debt payments are removed. Then you can explain it again.', 'Take back'))) return; try { await C.undoPaymentMatch(m.code); toast('Taken back. Tap What for? to do it again'); render().then((n) => { root.replaceWith(n); }); } catch (e) { toast(e.message); } } }, 'Change'))
-      : m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
+      : m.status === 'ignored' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: () => editPay(m) }, 'Edit'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'unmatched'); render().then((n) => { root.replaceWith(n); }); } }, 'Un-ignore'))
+      : m.status === 'unmatched' ? h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => (m.dir === 'out' ? explainOut : explainPayment)(m, () => render().then((n) => { root.replaceWith(n); })) }, 'What for?'), h('button', { class: 'btn sm ghost', onclick: () => editPay(m) }, 'Edit'), h('button', { class: 'btn sm ghost', onclick: async () => { await C.markMpesa(m.code, 'ignored'); render().then((n) => { root.replaceWith(n); }); } }, 'Ignore')) : null)));
     drawList();
     return h('div', {},
       h('div', { class: 'kpis' },
