@@ -1,7 +1,7 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, download, isoDate, printReceipt } from '../util.js';
-import { modal, field, inp, sel, subtabs, confirmBox, askPin, settingsLink } from '../ui.js';
+import { modal, field, inp, sel, subtabs, confirmBox, askPin, settingsLink, productSelect } from '../ui.js';
 import { openLink } from '../util.js';
 import { receiptHtml, showReceipt, doPrint } from './sell.js';
 import { t } from '../i18n.js';
@@ -60,6 +60,18 @@ async function returnLine(s, idx, left, owes, after) {
     } }, 'Return item'))));
 }
 const KIND = { cash: 'cash', mpesa: 'M-Pesa', card: 'card', cheque: 'cheque', bank: 'bank transfer', credit: 'what they owe' };
+// A line sold as a custom item ("Other"): tie it to a real product, or add the product if the shop does not have it yet.
+function linkItemModal(s, k, done) {
+  const it = s.items[k]; const ps = productSelect(C.S.products, (p) => p.name + ' (' + p.stock + ' in stock)', (w) => C.findProducts(w, 100)); const pid = ps.select; pid.insertBefore(h('option', { value: '' }, 'Not in my shop yet (add it below)'), pid.firstChild); pid.value = '';
+  const nm = inp({ value: it.name }); const cost = inp({ type: 'number', inputmode: 'decimal', placeholder: 'What it cost you (each)' }); const now = inp({ type: 'number', inputmode: 'decimal', value: 0 });
+  const take = inp({ type: 'checkbox', checked: true }); const newBox = h('div', {}, field('Name for the new product', nm), field('Cost price (each)', cost), field('How many are on the shelf now', now));
+  const oldBox = h('label', { class: 'chk' }, take, h('span', {}, 'Take ' + it.qty + ' out of its stock (this sale was never taken out)'));
+  const sw = () => { newBox.hidden = !!pid.value; oldBox.hidden = !pid.value; }; pid.addEventListener('change', sw); sw();
+  const close = modal('Link ' + it.name + ' to a product', h('div', {}, h('p', {}, 'The money stays ' + money(it.price) + ' x' + it.qty + '. Pick the product it really was.'), field('Product in my shop', ps.box), newBox, oldBox,
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
+      await C.linkSaleItem(s.id, k, { pid: pid.value, newName: nm.value, cost: cost.value, stockNow: now.value, takeStock: take.checked, by: C.S.role }); close(); toast(pid.value ? 'Linked, stock updated' : 'Product added and linked'); done();
+    } catch (e) { toast(e.message); } } }, 'Save'))));
+}
 export function editSaleModal(s, after) {
   const ins = s.items.map((it, k) => inp({ type: 'number', inputmode: 'decimal', value: it.price, disabled: C.returnedQty(s, k) > 0 }));
   const how = sel([['cash', 'Cash']], 'cash'); const info = h('div', { class: 'payinfo' });
@@ -78,7 +90,8 @@ export function editSaleModal(s, after) {
   };
   ins.forEach((i) => i.addEventListener('input', refresh));
   const close = modal('Fix prices on ' + s.no, h('div', {}, h('p', {}, 'Type the price that was agreed. Stock does not change.'),
-    ...s.items.map((it, k) => h('div', {}, field(it.name + ' x' + it.qty + (C.returnedQty(s, k) > 0 ? ' (part returned, locked)' : '') + ' \u00B7 was ' + money(it.price), ins[k]), warns[k])),
+    ...s.items.map((it, k) => h('div', {}, field(it.name + ' x' + it.qty + (C.returnedQty(s, k) > 0 ? ' (part returned, locked)' : '') + ' \u00B7 was ' + money(it.price), ins[k]), warns[k],
+      !it.pid && C.can('stock') && C.returnedQty(s, k) === 0 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => linkItemModal(s, k, () => { close(); after(); }) }, 'Link to a product') : null)),
     info, field('What happens to the difference?', how),
     s.customerId ? h('label', { class: 'chk' }, remember, h('span', {}, 'Remember these prices for this customer')) : null,
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {

@@ -564,6 +564,30 @@ export async function editSalePrices(id, prices, mode, by = 'owner') {
   await audit('sale-edit', s.no + ' prices changed, total ' + (delta < 0 ? '-' : '+') + ksh(Math.abs(delta)) + ' (' + mode + ')');
   return s;
 }
+// A sale line keyed in as a custom item ("Other") is tied to a real product afterwards: an existing one, or a new one made from the line.
+// The money stays as it was. Existing product: stock goes down by the quantity sold (unless takeStock is false). New product: stock = what is on the shelf now.
+export async function linkSaleItem(saleId, idx, { pid, newName, cost, stockNow, takeStock = true, by = 'owner' }) {
+  const s = await db.get('sales', saleId); if (!s || s.voided) throw new Error('This sale is returned, it cannot be edited');
+  const line = s.items[idx]; if (!line) throw new Error('Item not found'); if (line.pid) throw new Error('This item is already a product');
+  if (returnedQty(s, idx) > 0) throw new Error('Part of this item was returned, it cannot be changed');
+  let p; let made = false;
+  if (pid) { p = state.byId.get(pid); if (!p) throw new Error('Product not found'); }
+  else {
+    const name = String(newName || line.name).trim(); if (!name) throw new Error('Name needed');
+    p = await saveProduct({ name, price: line.price, cost: num(cost), stock: num(stockNow), unit: 'pcs' }); made = true;
+  }
+  s.items[idx] = { ...line, pid: p.id, name: p.name, cost: num(cost) > 0 ? num(cost) : (p.cost || 0), vat: p.vat || line.vat || 'B' };
+  (s.edits = s.edits || []).push({ ts: Date.now(), by, linked: p.name, was: [line.name] });
+  await db.atomic(['sales', 'products', 'stockMoves'], (h, stamp) => {
+    h.sales.put(stamp(s));
+    if (!made && takeStock) {
+      const out = line.qty; p.stock = Math.round((p.stock - out) * 1000) / 1000; fefo(p, out); h.products.put(stamp(p));
+      h.stockMoves.put(stamp({ pid: p.id, ts: Date.now(), qty: -out, type: 'sale', cost: p.cost, ref: s.no }));
+    }
+  });
+  await loadProducts(); await audit('sale-edit', s.no + ': ' + line.name + ' linked to ' + p.name + (made ? ' (new product)' : ''));
+  return s;
+}
 // Customer changed their mind about some items after paying: put them back in stock and record how the money was handled.
 export const returnedQty = (s, idx) => (s.returns || []).reduce((a, r) => a + r.items.filter((x) => x.i === idx).reduce((b, x) => b + x.qty, 0), 0);
 export async function returnItems(saleId, picks, mode = 'cash', by = 'owner') {
