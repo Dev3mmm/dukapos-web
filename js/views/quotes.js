@@ -2,7 +2,7 @@
 import * as C from '../core.js';
 import * as db from '../db.js';
 import { h, money, num, toast, dateStr, timeStr, showPhone, normPhone, printDocument } from '../util.js';
-import { modal, field, inp, sel, confirmBox, contactBtn } from '../ui.js';
+import { modal, field, inp, sel, confirmBox, contactBtn, productSelect } from '../ui.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -30,6 +30,28 @@ function show(q, after) {
       h('button', { class: 'btn ghost', onclick: () => { close(); after && after(); } }, 'Close'))), { wide: true, onClose: () => after && after() });
 }
 
+// Change a saved quote: customer, note, and every line (quantity, price, remove, add an item from the shop).
+function editQuote(q, done) {
+  let items = q.items.map((i) => ({ ...i }));
+  const name = inp({ value: q.name || '' }); const phone = inp({ type: 'tel', value: q.phone ? showPhone(q.phone) : '' }); const note = inp({ value: q.note || '' }); const disc = inp({ type: 'number', inputmode: 'decimal', value: q.discount || 0 });
+  const rows = h('div', {}); const tot = h('b', {});
+  const ps = productSelect(C.S.products, (p) => p.name + ' (' + money(p.price) + ')', (w) => C.findProducts(w, 100)); const qty = inp({ type: 'number', value: 1, min: 1 });
+  const draw = () => {
+    rows.replaceChildren(...items.map((i, k) => h('div', { class: 'retrow' }, h('span', {}, i.name),
+      inp({ type: 'number', inputmode: 'decimal', value: i.qty, 'aria-label': 'Quantity', oninput: (e) => { i.qty = e.target.value; sum(); } }),
+      inp({ type: 'number', inputmode: 'decimal', value: i.price, 'aria-label': 'Price', oninput: (e) => { i.price = e.target.value; sum(); } }),
+      h('button', { class: 'btn sm ghost danger', onclick: () => { items.splice(k, 1); draw(); } }, 'Remove'))));
+    sum();
+  };
+  const sum = () => { tot.textContent = 'Total ' + money(Math.max(0, items.reduce((a, i) => a + num(i.qty) * num(i.price), 0) - num(disc.value))); };
+  disc.addEventListener('input', sum);
+  const addItem = () => { const p = C.S.byId.get(ps.select.value); if (!p) return toast('Pick an item'); const ex = items.find((i) => i.pid === p.id); if (ex) ex.qty = num(ex.qty) + (num(qty.value) || 1); else items.push({ pid: p.id, name: p.name, qty: num(qty.value) || 1, price: p.price, cost: p.cost || 0, unit: p.unit, vat: p.vat || 'B' }); draw(); };
+  draw();
+  const close = modal('Edit ' + q.no, h('div', {}, field('For', name), field('Phone', phone), field('Note', note), h('b', {}, 'Items (quantity, price)'), rows,
+    h('b', {}, 'Add an item'), ps.box, h('div', { class: 'inrow' }, qty, h('button', { class: 'btn sm', onclick: addItem }, '+ Add')), field('Discount (KSh)', disc), tot,
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const nq = await C.updateQuote(q.id, { name: name.value, phone: phone.value, note: note.value, items, discount: disc.value }); close(); toast('Saved'); done && done(nq); } catch (e) { toast(e.message); } } }, 'Save'))), { wide: true });
+}
+
 // From the cart: ask who it is for, save it, show it.
 export function saveQuoteDialog(cart, discount, level, done) {
   const name = inp({ placeholder: 'Customer or garage name' }); const phone = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx (to send it on WhatsApp)' });
@@ -53,7 +75,7 @@ export async function quotesPanel() {
     ...(list.length ? list.slice(0, 100).map((q) => { const late = q.status === 'open' && q.validUntil && q.validUntil < Date.now();
       return h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, (q.kind || 'Quotation') + ' ' + q.no + (q.name ? ' · ' + q.name : '')), h('small', {}, dateStr(q.ts) + ' · ' + q.items.length + ' item' + (q.items.length === 1 ? '' : 's') + ' · ' + (q.status === 'sold' ? 'sold ' + (q.saleNo || '') : late ? 'expired' : 'open'))),
         h('div', { class: 'pnum' }, h('b', {}, money(q.total))),
-        h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => show(q) }, 'View'), q.status !== 'sold' && C.can('sell') ? h('button', { class: 'btn sm', onclick: () => loadQ(q) }, 'Make the sale') : null,
+        h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => show(q) }, 'View'), q.status !== 'sold' && C.can('sell') ? h('button', { class: 'btn sm ghost', onclick: () => editQuote(q, refresh) }, 'Edit') : null, q.status !== 'sold' && C.can('sell') ? h('button', { class: 'btn sm', onclick: () => loadQ(q) }, 'Make the sale') : null,
           h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Delete ' + q.no + '?', 'Delete')) { await C.deleteQuote(q.id); refresh(); } } }, '✕'))); })
       : [h('div', { class: 'empty' }, 'No quotations yet.')]));
   return box;

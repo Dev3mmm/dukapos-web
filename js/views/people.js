@@ -35,6 +35,7 @@ async function creditPanel() {
       h('div', { class: 'pnum' }, h('b', { class: sch.overdue ? 'bad' : '' }, money(d.balance))),
       h('div', { class: 'pact' },
         h('button', { class: 'btn sm', onclick: () => payModal(d, box) }, t('Got paid')),
+        h('button', { class: 'btn sm ghost', onclick: () => debtModal(box, d) }, '+ Debt'),
         h('button', { class: 'btn sm ghost', onclick: () => story(d, box) }, 'Details'),
         h('button', { class: 'btn sm ghost', onclick: () => dateModal(d, box) }, t('Date')),
         h('button', { class: 'btn sm ghost', onclick: async () => { await C.sendCreditReminder(d); C.flushOutbox(); toast('Reminder queued'); box.parentNode.parentNode.refresh(); } }, t('Remind')),
@@ -45,19 +46,37 @@ async function creditPanel() {
   return box;
 }
 // Write down a debt by hand: old balances from before the till, or goods given on credit that were not rung up here.
-async function debtModal(box) {
+async function debtModal(box, d0) {
   const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }); const nm = inp({ placeholder: 'Name' });
   const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much they owe' }); const note = inp({ placeholder: 'What for, e.g. 2 brake pads, old balance' }); const due = inp({ type: 'date' });
   const sugg = attachSuggest(ph, nm, await C.allCustomers());
-  const close = modal('Someone owes you', h('div', {},
+  if (d0) { ph.value = showPhone(d0.phone); nm.value = d0.name || ''; }
+  // Auto-match: a number or name already saved fills the other field and shows what they owe now, so the new amount adds to it.
+  const known = await C.allCustomers(); const match = h('div', { class: 'hint', hidden: true });
+  const autoMatch = async (src) => {
+    const q = src.value.trim(); let c = null;
+    if (src === ph && q.replace(/\D/g, '').length >= 9) c = known.find((x) => x.phone === normPhone(q));
+    if (src === nm && q.length >= 2) { const hs = known.filter((x) => (x.name || '').toLowerCase() === q.toLowerCase()); if (hs.length === 1) c = hs[0]; }
+    if (!c) { match.hidden = true; return; }
+    if (src === ph && !nm.value.trim()) nm.value = c.name || ''; if (src === nm && !ph.value.trim()) ph.value = showPhone(c.phone);
+    const b = await C.customerBalance(c.id); match.hidden = false;
+    match.textContent = (c.name || showPhone(c.phone)) + (b > 0.5 ? ' already owes ' + money(b) + '. What you type is added to it.' : ' is saved. Nothing owed now.');
+  };
+  ph.addEventListener('input', () => autoMatch(ph)); nm.addEventListener('input', () => autoMatch(nm)); if (d0) autoMatch(ph);
+  const close = modal(d0 ? 'Add more debt for ' + (d0.name || showPhone(d0.phone)) : 'Someone owes you', h('div', {},
     h('div', { class: 'row' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
-    h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg,
+    h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, match,
     field('Amount they owe (KSh)', amt), field('For (optional)', note), field('They will pay on (optional)', due),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
       const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); await C.addOpeningDebt(c.id, amt.value, note.value);
       if (due.value) await C.setPromise(c.id, new Date(due.value + 'T09:00:00').getTime());
       close(); toast('Saved. ' + (c.name || showPhone(c.phone)) + ' now owes ' + money(await C.customerBalance(c.id))); box.parentNode.parentNode.refresh();
     } catch (e) { toast(e.message); } } }, 'Save'))));
+}
+function editDebtModal(d, e, done) {
+  const amt = inp({ type: 'number', inputmode: 'decimal', value: e.amount }); const note = inp({ value: e.text === 'Earlier balance' ? '' : e.text });
+  const close = modal('Edit debt', h('div', {}, field('Amount (KSh)', amt), field('For (optional)', note),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.editOpeningDebt(d.id, e.ts, amt.value, note.value); close(); toast('Saved'); done(); } catch (x) { toast(x.message); } } }, 'Save'))));
 }
 // ---------- people the shop owes (suppliers and others): the mirror of the credit book ----------
 async function owePanel() {
@@ -107,6 +126,7 @@ async function story(d, box) {
   const ev = await C.creditStory(d.id); let close;
   close = modal((d.name || showPhone(d.phone)) + ' owes ' + money(d.balance), h('div', {}, ev.length ? ev.map((e) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, e.kind === 'credit' ? 'Took on credit' + (e.no ? ' · ' + e.no : '') : 'Paid (' + e.by + ')'),
     h('small', {}, dateStr(e.ts) + ' ' + timeStr(e.ts) + (e.kind === 'credit' ? ' · given by ' + e.by + ' · ' + e.text.slice(0, 80) : e.text ? ' · ' + e.text : ''))), h('div', { class: 'pnum' }, h('b', { class: e.kind === 'credit' ? 'bad' : 'ok' }, (e.kind === 'credit' ? '+' : '-') + money(e.amount))),
+    e.kind === 'credit' && e.opening ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => editDebtModal(d, e, () => { close(); box.parentNode.parentNode.refresh(); }) }, 'Edit'), h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this debt of ' + money(e.amount) + '?', 'Remove'))) return; await C.removeOpeningDebt(d.id, e.ts); close(); box.parentNode.parentNode.refresh(); } }, 'Remove')) : null,
     e.kind === 'credit' && e.id ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { const sale = await db.get('sales', e.id); if (!sale) return toast('Sale not found'); (await import('./more.js')).editSaleModal(sale, () => { close(); box.parentNode.parentNode.refresh(); }); } }, 'Fix price')) : null)) : h('div', { class: 'empty' }, 'Nothing recorded')));
 }
 function payModal(d, box) {
@@ -141,14 +161,16 @@ async function customersPanel() {
   };
   const add = () => {
     const p = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), n = inp({ placeholder: 'Name' }), o = inp({ type: 'checkbox' });
-    const close = modal('New customer', h('div', {}, field(t('Phone'), p), contactBtn(p, n), field(t('Name'), n), h('label', { class: 'chk' }, o, h('span', {}, 'Agreed to get offers and restock alerts')), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.upsertCustomer({ phone: p.value, name: n.value, offers: o.checked }); close(); toast('Saved'); list.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
+    const hit = h('div', { class: 'hint', hidden: true });
+    p.addEventListener('input', () => { const k = cs.find((x) => x.phone === normPhone(p.value)); hit.hidden = !k; if (k) { hit.textContent = 'Already saved: ' + (k.name || showPhone(k.phone)) + '. Saving updates them, no duplicate.'; if (!n.value.trim()) n.value = k.name || ''; } });
+    const close = modal('New customer', h('div', {}, field(t('Phone'), p), hit, contactBtn(p, n), field(t('Name'), n), h('label', { class: 'chk' }, o, h('span', {}, 'Agreed to get offers and restock alerts')), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.upsertCustomer({ phone: p.value, name: n.value, offers: o.checked }); close(); toast('Saved'); list.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
   };
   async function history_(c) {
     const ss = sales.filter((s) => s.customerId === c.id).sort((a, b) => b.ts - a.ts).slice(0, 30); const bal = await C.customerBalance(c.id);
     const close = modal(c.name || showPhone(c.phone), h('div', {}, h('p', {}, showPhone(c.phone) + (bal > 0 ? ' · owes ' + money(bal) : '')),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm ghost', onclick: async () => { c.optOut = !c.optOut; c.offers = !c.optOut && c.offers; await db.put('customers', c); close(); list.parentNode.parentNode.refresh(); } }, c.optOut ? 'Allow offers again' : 'Stop offers'),
-        h('button', { class: 'btn sm ghost', onclick: async () => { const nm = inp({ value: c.name || '' }); const c2 = modal(t('Name'), h('div', {}, nm, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { c.name = nm.value; await db.put('customers', c); c2(); close(); list.parentNode.parentNode.refresh(); } }, t('Save'))))); } }, 'Rename')),
+        h('button', { class: 'btn sm ghost', onclick: () => { const nm = inp({ value: c.name || '' }); const ph = inp({ type: 'tel', value: showPhone(c.phone) }); const c2 = modal('Edit customer', h('div', {}, field(t('Name'), nm), field(t('Phone'), ph), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.editCustomer(c.id, { name: nm.value, phone: ph.value }); c2(); close(); toast('Saved'); list.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save'))))); } }, 'Edit name / phone')),
       Object.keys(c.prices || {}).length ? h('div', { class: 'retlist' }, h('b', {}, 'Special prices'), Object.entries(c.prices).map(([pid, pr]) => { const pd = C.S.byId.get(Number(pid)) || C.S.byId.get(pid);
         return h('div', { class: 'retrow' }, h('span', {}, (pd ? pd.name : 'Removed product') + ' \u00B7 ' + money(pr) + (pd ? ' (normal ' + money(pd.price) + ')' : '')),
           h('button', { class: 'btn sm ghost danger', onclick: async () => { await C.setSpecialPrice(c.id, pid, 0); close(); list.parentNode.parentNode.refresh(); } }, 'Remove')); })) : null,
@@ -161,28 +183,50 @@ async function customersPanel() {
 
 async function waitPanel() {
   await C.loadWaiters(); const ws = C.S.waiters.filter((w) => !w.notified);
-  const by = new Map(); ws.forEach((w) => { (by.get(w.pid) || by.set(w.pid, []).get(w.pid)).push(w); });
-  const box = h('div', {});
-  const addDialog = () => {
-    const ps = C.S.products; const ps2 = productSelect(ps, (p) => p.name + ' (' + p.stock + ')', (w) => C.findProducts(w, 100)); const pid = ps2.select; const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), nm = inp({ placeholder: 'Name (optional)' });
-    const close = modal('Customer wants an item that is out', h('div', {}, field('Item', ps2.box), field(t('Phone'), ph), contactBtn(ph, nm), field(t('Name'), nm), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: pid.value, phone: ph.value, name: nm.value }); close(); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, 'Add'))));
+  const by = new Map(); ws.forEach((w) => { (by.get(w.phone) || by.set(w.phone, []).get(w.phone)).push(w); });
+  const box = h('div', {}); const refresh = () => box.parentNode.parentNode.refresh();
+  // One dialog for add and edit: pick a product from the shop, or just type what they asked for.
+  const itemDialog = (phone0, w0) => {
+    const ps2 = productSelect(C.S.products, (p) => p.name + ' (' + p.stock + ')', (q) => C.findProducts(q, 100)); const pid = ps2.select; pid.insertBefore(h('option', { value: '' }, 'Not in my shop yet (type it below)'), pid.firstChild);
+    pid.value = w0 && w0.pid ? w0.pid : '';
+    const want = inp({ placeholder: 'e.g. brake pads for Toyota Axio, brake fluid DOT4', value: w0 ? (w0.want || '') : '' });
+    const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx', value: phone0 ? showPhone(phone0) : '' }), nm = inp({ placeholder: 'Name (optional)', value: (w0 && w0.name) || '' });
+    if (phone0) ph.disabled = true;
+    const hint = h('div', { class: 'hint', hidden: true });
+    ph.addEventListener('input', () => { const n = normPhone(ph.value); const k = n && C.S.waiters.find((x) => x.phone === n && x.name); if (k && !nm.value.trim()) nm.value = k.name; const c = n ? C.S.waiters.filter((x) => x.phone === n && !x.notified) : []; hint.hidden = !c.length; hint.textContent = 'Already waiting for: ' + c.map(C.waiterLabel).join(', ') + '. This is added to the same person.'; });
+    const close = modal(w0 ? 'Change what they want' : 'Customer wants an item that is out', h('div', {}, field(t('Phone'), ph), field(t('Name'), nm), hint, field('Item in my shop', ps2.box), field('Or type what they asked for', want),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
+        if (w0) { await C.editWaiter(w0.id, { pid: pid.value, want: want.value, name: nm.value }); } else { await C.addWaiter({ pid: pid.value, want: want.value, phone: ph.value, name: nm.value }); }
+        close(); toast('Saved. They get a text when it is in stock'); refresh(); } catch (e) { toast(e.message); } } }, 'Save'))));
+    if (phone0) ph.dispatchEvent(new Event('input'));
   };
-  add(box, h('div', { class: 'toolbar' }, h('b', {}, ws.length + ' waiting'), h('button', { class: 'btn', onclick: addDialog }, t('+ Add to waitlist'))),
-    by.size ? [...by.entries()].map(([pid, arr]) => { const p = C.S.byId.get(pid); return h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, p ? p.name : 'Item removed'), h('small', {}, arr.length + ' waiting · ' + (p ? p.stock + ' in stock now' : ''))),
-      h('div', { class: 'pact' }, h('button', { class: 'btn sm', disabled: !p || p.stock <= 0, onclick: async () => { const n = await C.notifyWaiters(pid); C.flushOutbox(); toast(n + ' SMS queued'); box.parentNode.parentNode.refresh(); } }, t('Tell them it is back')),
-        h('button', { class: 'btn sm ghost', onclick: async () => { if (await confirmBox('Remove all waiting for this item?')) { for (const w of arr) { w.deleted = true; await db.put('waitlist', w); } box.parentNode.parentNode.refresh(); } } }, t('Clear')))); })
-      : h('div', { class: 'empty' }, 'Nobody waiting. When an item is out, tap it at the till to add the customer here.'));
+  add(box, h('div', { class: 'toolbar' }, h('b', {}, by.size + ' people waiting'), h('button', { class: 'btn', onclick: () => itemDialog() }, t('+ Add to waitlist'))),
+    by.size ? [...by.entries()].map(([phone, arr]) => h('div', { class: 'prow' },
+      h('div', { class: 'pmain' }, h('b', {}, arr[0].name || showPhone(phone)), h('small', {}, showPhone(phone)),
+        ...arr.map((w) => { const p = w.pid && C.S.byId.get(w.pid); return h('div', { class: 'retrow' }, h('span', {}, C.waiterLabel(w) + (p ? ' \u00B7 ' + p.stock + ' in stock' : ' \u00B7 not in shop yet')),
+          h('button', { class: 'btn sm ghost', onclick: () => itemDialog(phone, w) }, 'Edit'),
+          p && p.stock > 0 ? h('button', { class: 'btn sm', onclick: async () => { const n = await C.notifyWaiters(w.pid); C.flushOutbox(); toast(n + ' SMS queued'); refresh(); } }, 'Text now') : null,
+          h('button', { class: 'btn sm ghost danger', onclick: async () => { await C.removeWaiter(w.id); refresh(); } }, 'Remove')); })),
+      h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => itemDialog(phone) }, '+ Item'),
+        h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Remove ' + (arr[0].name || showPhone(phone)) + ' from the waitlist?')) { for (const w of arr) await C.removeWaiter(w.id); refresh(); } } }, t('Clear')))))
+      : h('div', { class: 'empty' }, 'Nobody waiting. When an item is out, tap it at the till, or add what they asked for here. They get a text by themselves when it is in stock.'));
   return box;
 }
 
+// Add (or find) one person for offers. A number already saved is matched and switched on, never copied.
+function addOfferPerson(done) {
+  const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx' }), nm = inp({ placeholder: 'Name (optional)' }); const hit = h('div', { class: 'hint', hidden: true });
+  ph.addEventListener('input', async () => { const k = await C.customerByPhone(ph.value); hit.hidden = !k; if (k) { hit.textContent = 'Already saved: ' + (k.name || showPhone(k.phone)) + (k.optOut ? ' (opted out, cannot add)' : k.offers ? ' (already gets offers)' : '. Saving turns offers on.'); if (!nm.value.trim()) nm.value = k.name || ''; } });
+  const close = modal('Add a person to offers', h('div', {}, field(t('Phone'), ph), hit, field(t('Name'), nm), h('p', {}, 'Only add people who agreed to get offers.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const k = await C.customerByPhone(ph.value); if (k && k.optOut) throw new Error('They opted out'); await C.upsertCustomer({ phone: ph.value, name: nm.value, offers: true }); close(); toast('Added to offers'); done(); } catch (e) { toast(e.message); } } }, 'Save'))));
+}
 async function offersPanel() {
   const kind = sel([['all', 'Everyone who accepts offers'], ['bought', 'People who bought a product'], ['inactive', 'Not visited for a while'], ['top', 'Top 20 spenders']], 'all');
   const prodS = productSelect(C.S.products, (p) => p.name, (w) => C.findProducts(w, 100)); const prod = prodS.select; const days = inp({ type: 'number', value: 30 });
   const msg = h('textarea', { rows: 4, placeholder: 'Write your message', maxlength: 300 });
   const prodF = field('Product', prodS.box); const dayF = field('Days since last visit', days);
-  const prev = h('div', { class: 'payinfo' }); let aud = [];
-  const upd = async () => { prodF.hidden = kind.value !== 'bought'; dayF.hidden = kind.value !== 'inactive'; aud = await C.audience({ kind: kind.value, pid: prod.value, days: num(days.value) || 30 }); const segs = Math.ceil((msg.value.length + C.STOP_NOTE.length) / 160) || 1; prev.replaceChildren(h('b', {}, aud.length + ' customer(s)'), h('span', {}, ' · ' + segs + ' SMS each · ' + aud.length * segs + ' SMS total (about ' + money(aud.length * segs * 1) + ' if not in a bundle)')); };
+  const prev = h('div', { class: 'payinfo' }); const who = h('div', {}); let aud = []; const skip = new Set();
+  const upd = async () => { prodF.hidden = kind.value !== 'bought'; dayF.hidden = kind.value !== 'inactive'; aud = (await C.audience({ kind: kind.value, pid: prod.value, days: num(days.value) || 30 })).filter((c) => !skip.has(c.id)); who.replaceChildren(...aud.slice(0, 40).map((c) => h('div', { class: 'retrow' }, h('span', {}, (c.name || showPhone(c.phone)) + ' \u00B7 ' + showPhone(c.phone)), h('button', { class: 'btn sm ghost danger', onclick: () => { skip.add(c.id); upd(); } }, 'Skip'))), skip.size ? h('button', { class: 'btn sm ghost', onclick: () => { skip.clear(); upd(); } }, 'Put back ' + skip.size + ' skipped') : null); const segs = Math.ceil((msg.value.length + C.STOP_NOTE.length) / 160) || 1; prev.replaceChildren(h('b', {}, aud.length + ' customer(s)'), h('span', {}, ' · ' + segs + ' SMS each · ' + aud.length * segs + ' SMS total (about ' + money(aud.length * segs * 1) + ' if not in a bundle)')); };
   [kind, prod, days, msg].forEach((e) => e.addEventListener('input', upd));
   const tpl = (t) => h('button', { class: 'chip', onclick: () => { msg.value = t.replace('{shop}', C.S.shop.name); upd(); } }, t.split(':')[0]);
   upd();
@@ -193,7 +237,8 @@ async function offersPanel() {
       toast(n + ' added to the offers list'); upd();
     }, { multi: true }) }, 'Add people from phone contacts')) : null,
     h('div', { class: 'quick' }, tpl('Restocked: {shop}: new stock just arrived. Come and see.'), tpl('New arrivals: {shop}: new arrivals this week. Visit us today.'), tpl('Discount: {shop}: 10% off this weekend only. Show this SMS at the till.')),
-    field('Send to', kind), prodF, dayF, field('Message', msg, 'Only customers who agreed to offers get this. "Reply STOP to opt out." is added for you.'), prev,
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => addOfferPerson(upd) }, '+ Add one person')),
+    field('Send to', kind), prodF, dayF, field('Message', msg, 'Only customers who agreed to offers get this. "Reply STOP to opt out." is added for you.'), prev, who,
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
       if (!msg.value.trim()) return toast('Write the message first'); if (!aud.length) return toast('No customers match');
       if (!(await confirmBox('Send this to ' + aud.length + ' customer(s)?', 'Send'))) return;

@@ -204,6 +204,7 @@ export async function saveProduct(p) {
   }
   if (isNew && p.stock > 0) await db.put('stockMoves', { pid: p.id, ts: Date.now(), qty: p.stock, type: 'opening', cost: p.cost });
   await loadProducts();
+  if (isNew && p.stock > 0) await autoNotifyWaiters(state.byId.get(p.id) || p);
   return p;
 }
 // Activity log: who changed a price, cost or name, deleted or restored a product, or wrote stock off. Shown to the owner in More > Activity log.
@@ -217,6 +218,17 @@ export async function saveQuote(q) {
   await db.put('quotes', rec); await audit('quote', (rec.kind || 'Quotation') + ' ' + rec.no + ' for ' + (rec.name || 'customer') + ' ' + ksh(rec.total)); return rec;
 }
 export async function quotesList() { return (await db.all('quotes')).filter((q) => !q.deleted).sort((a, b) => b.ts - a.ts); }
+// Change a saved quote that is not sold yet: who it is for, the note, the items (qty, price, remove, add). The total is worked out again.
+export async function updateQuote(id, { name, phone, note, items, discount }) {
+  const q = await db.get('quotes', id); if (!q) throw new Error('Quote not found'); if (q.status === 'sold') throw new Error('Already sold, cannot change');
+  if (name !== undefined) q.name = String(name).trim();
+  if (phone !== undefined) { const ph = String(phone).trim() ? normPhone(phone) : ''; if (String(phone).trim() && !ph) throw new Error('Phone number looks wrong'); q.phone = ph; }
+  if (note !== undefined) q.note = String(note).trim();
+  if (discount !== undefined) q.discount = Math.max(0, num(discount));
+  if (items) { if (!items.length) throw new Error('A quote needs at least one item'); q.items = items.map((i) => ({ ...i, qty: num(i.qty), price: num(i.price) })); if (q.items.some((i) => !(i.qty > 0))) throw new Error('Quantity must be above 0'); }
+  q.total = Math.max(0, q.items.reduce((a, i) => a + i.qty * i.price, 0) - (q.discount || 0));
+  await db.put('quotes', q); await audit('quote', 'Edited ' + q.no + ' now ' + ksh(q.total)); return q;
+}
 export async function markQuote(id, saleNo) { const q = await db.get('quotes', id); if (!q) return; q.status = 'sold'; q.saleNo = saleNo; await db.put('quotes', q); }
 export async function deleteQuote(id) { const q = await db.get('quotes', id); if (!q) return; q.deleted = true; await db.put('quotes', q); }
 export async function deleteProduct(id) {
@@ -290,6 +302,12 @@ export const supplierById = (id) => state.suppliers.find((s) => s.id === id);
 export async function saveSupplier(s) {
   s.name = String(s.name || '').trim(); if (!s.name) throw new Error('Supplier name needed');
   if (String(s.phone || '').trim()) { const n = normPhone(s.phone); if (!n) throw new Error('Phone number looks wrong'); s.phone = n; } else s.phone = '';
+  if (!s.id) {
+    // Auto-match: same phone or same name already saved = use that person, never a second copy.
+    const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const same = state.suppliers.find((x) => !x.deleted && ((s.phone && x.phone === s.phone) || nk(x.name) === nk(s.name)));
+    if (same) { if (s.phone && !same.phone) same.phone = s.phone; if (s.note && !same.note) same.note = s.note; await db.put('suppliers', same); await loadSuppliers(); return same; }
+  }
   await db.put('suppliers', s); await loadSuppliers(); return s;
 }
 export async function deleteSupplier(id) {
@@ -374,13 +392,15 @@ export async function receiveStock(pid, qty, cost, note = '', batch = null) {
   await db.put('products', p);
   await db.put('stockMoves', { pid, ts: Date.now(), qty, type: 'receive', cost: p.cost, note, ...(batch && batch.batch ? { batch: batch.batch } : {}) });
   await loadProducts();
-  return { restocked: was <= 0, waiting: waitingFor(pid) };
+  const notified = was <= 0 ? await autoNotifyWaiters(state.byId.get(pid)) : 0;
+  return { restocked: was <= 0, waiting: waitingFor(pid), notified };
 }
 export async function adjustStock(pid, newQty, note = 'stock take') {
   const p = state.byId.get(pid); const d = num(newQty) - p.stock;
   p.stock = num(newQty); await db.put('products', p);
   await db.put('stockMoves', { pid, ts: Date.now(), qty: d, type: 'adjust', cost: p.cost, note });
   await loadProducts();
+  if (d > 0 && p.stock - d <= 0) await autoNotifyWaiters(state.byId.get(pid));
 }
 
 // ---------- customers ----------
@@ -399,6 +419,16 @@ export async function upsertCustomer({ phone, name, receipts, offers }) {
   return c;
 }
 export async function allCustomers() { return db.all('customers'); }
+// Fix a customer's name or phone. A phone already saved on another customer is refused so nobody is split in two.
+export async function editCustomer(cid, { name, phone }) {
+  const c = await db.get('customers', cid); if (!c) throw new Error('Customer not found');
+  if (phone !== undefined) {
+    const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
+    if (n !== c.phone) { const other = await customerByPhone(n); if (other && other.id !== c.id) throw new Error('Already saved as ' + (other.name || other.phone)); c.phone = n; }
+  }
+  if (name !== undefined) c.name = String(name).trim();
+  await db.put('customers', c); return c;
+}
 // Special prices: what this regular customer pays for a product, kept on the customer (prices[productId]).
 export function specialPrice(c, pid) { const v = c && c.prices ? c.prices[pid] : 0; return v > 0 ? v : null; }
 export async function setSpecialPrice(cid, pid, price) {
@@ -413,6 +443,14 @@ export async function addOpeningDebt(cid, amount, note = '') {
   const c = await db.get('customers', cid); c.opening = [...(c.opening || []), { ts: Date.now(), amount, note: String(note || '').trim() }];
   if (owedBefore <= 0.5 || !c.creditAt) { c.creditAt = Date.now(); c.lastNag = 0; c.nagCount = 0; c.promise = null; if (c.stoppedBy !== 'customer') { c.remindersOff = false; c.stoppedBy = ''; } }
   await db.put('customers', c); return c;
+}
+export async function editOpeningDebt(cid, ts, amount, note = '') {
+  amount = num(amount); if (amount <= 0) throw new Error('Type how much they owe');
+  const c = await db.get('customers', cid); const o = (c.opening || []).find((x) => x.ts === ts); if (!o) throw new Error('Entry not found');
+  o.amount = amount; o.note = String(note || '').trim(); await db.put('customers', c); return c;
+}
+export async function removeOpeningDebt(cid, ts) {
+  const c = await db.get('customers', cid); c.opening = (c.opening || []).filter((x) => x.ts !== ts); await db.put('customers', c); return c;
 }
 export async function customerBalance(cid) {
   const cu = await db.get('customers', cid); const opening = ((cu && cu.opening) || []).reduce((a, o) => a + o.amount, 0);
@@ -430,7 +468,7 @@ async function lastCreditBy(cid) {
 export async function creditStory(cid) {
   const sales = (await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && (s.pay.credit || 0) > 0);
   const pays = await db.byIndex('payments', 'customerId', cid); const cu = await db.get('customers', cid);
-  return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '' })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no, id: s.id })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
+  return [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, kind: 'credit', amount: o.amount, by: 'owner', text: o.note || 'Earlier balance', no: '', opening: true })), ...sales.map((s) => ({ ts: s.ts, kind: 'credit', amount: s.pay.credit, by: s.cashier, text: s.items.map((i) => i.name).join(', '), no: s.no, id: s.id })), ...pays.map((p) => ({ ts: p.ts, kind: 'paid', amount: p.amount, by: p.mode, text: p.ref || '', no: '' }))].sort((a, b) => b.ts - a.ts);
 }
 export async function debtors() {
   const cs = await db.all('customers'); const out = [];
@@ -802,18 +840,51 @@ export async function creditReminders() {
 // ---------- waitlist ----------
 export const waitingFor = (pid) => state.waiters ? state.waiters.filter((w) => w.pid === pid && !w.notified) : [];
 export async function loadWaiters() { state.waiters = (await db.all('waitlist')).filter((w) => !w.deleted); }
-export async function addWaiter({ pid, phone, name }) {
+export async function addWaiter({ pid, phone, name, want }) {
   const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
-  await db.put('waitlist', { pid, phone: n, name: name || '', ts: Date.now(), notified: false });
+  want = String(want || '').trim(); pid = pid || null; if (!pid && !want) throw new Error('Say what they want');
   await loadWaiters();
+  const dup = state.waiters.find((w) => !w.notified && w.phone === n && (pid ? w.pid === pid : !w.pid && (w.want || '').toLowerCase() === want.toLowerCase()));
+  if (dup) return dup;
+  const known = state.waiters.find((w) => w.phone === n && w.name); const cu = await customerByPhone(n);
+  const w = { pid, want: pid ? '' : want, phone: n, name: name || (known && known.name) || (cu && cu.name) || '', ts: Date.now(), notified: false };
+  await db.put('waitlist', w); await loadWaiters(); return w;
+}
+// Change what one person asked for (a catalogue product or free words like "brake fluid DOT4"), or the name on all their lines.
+export async function editWaiter(id, { pid, want, name }) {
+  const w = (await db.all('waitlist')).find((x) => x.id === id); if (!w) throw new Error('Entry not found');
+  if (pid !== undefined || want !== undefined) { w.pid = pid || null; w.want = pid ? '' : String(want || '').trim(); if (!w.pid && !w.want) throw new Error('Say what they want'); }
+  await db.put('waitlist', w);
+  if (name !== undefined) for (const o of (await db.all('waitlist')).filter((x) => x.phone === w.phone && !x.deleted)) { o.name = String(name).trim(); await db.put('waitlist', o); }
+  await loadWaiters(); return w;
+}
+export async function removeWaiter(id) {
+  const w = (await db.all('waitlist')).find((x) => x.id === id); if (!w) return; w.deleted = true; await db.put('waitlist', w); await loadWaiters();
+}
+export const waiterLabel = (w) => { const p = w.pid && state.byId.get(w.pid); return p ? p.name : (w.want || 'Item removed'); };
+async function smsWaiter(w, p, text) {
+  const msg = text || (state.shop.name + ': ' + p.name + ' is back in stock at ' + ksh(p.price) + '. Come and get yours.');
+  await queueSms(w.phone, msg, 'waitlist'); w.notified = true; w.notifiedAt = Date.now(); w.pid = w.pid || p.id; await db.put('waitlist', w);
 }
 export async function notifyWaiters(pid, text) {
   const p = state.byId.get(pid); let n = 0;
   for (const w of waitingFor(pid)) {
-    const msg = text || (state.shop.name + ': ' + (p ? p.name : 'the item you asked for') + ' is back in stock' + (p ? ' at ' + ksh(p.price) : '') + '. Come and get yours.');
-    await queueSms(w.phone, msg, 'waitlist'); w.notified = true; w.notifiedAt = Date.now(); await db.put('waitlist', w); n++;
+    if (p) await smsWaiter(w, p, text); else { await queueSms(w.phone, text || (state.shop.name + ': the item you asked for is back in stock. Come and get yours.'), 'waitlist'); w.notified = true; w.notifiedAt = Date.now(); await db.put('waitlist', w); }
+    n++;
   }
   await loadWaiters(); return n;
+}
+// Runs by itself when a product comes into stock: texts everyone who asked for it, by product or by the words they gave (every word must be in the product's name, brand, part no or fits).
+export async function autoNotifyWaiters(p) {
+  if (!p || num(p.stock) <= 0) return 0;
+  await loadWaiters();
+  const words = (t) => String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((x) => x.replace(/s$/, ''));
+  const have = new Set(words([p.name, p.brand, p.partNo, p.category, p.fits, p.xref].join(' ')));
+  let n = 0;
+  for (const w of state.waiters.filter((x) => !x.notified && !x.pid && x.want)) { const ww = words(w.want); if (ww.length && ww.every((x) => have.has(x))) { await smsWaiter(w, p); n++; } }
+  n += await notifyWaiters(p.id);
+  if (n) flushOutbox();
+  return n;
 }
 
 // ---------- campaigns (offers, restock, new arrivals) ----------

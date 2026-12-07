@@ -103,10 +103,7 @@ export function render() {
   };
 
   async function afterReceive(p, res) {
-    if (res.restocked && res.waiting.length) {
-      const ask = await confirmBox(res.waiting.length + ' customer(s) asked for ' + p.name + '. Send them an SMS that it is back?', 'Send SMS');
-      if (ask) { const n = await C.notifyWaiters(p.id); C.flushOutbox(); toast(n + ' SMS queued'); }
-    }
+    if (res.notified) toast(res.notified + ' waiting customer(s) texted that ' + p.name + ' is back');
   }
   function receive(p) {
     const packs = C.packsOf(p); const unitName = p.unit || 'pcs';
