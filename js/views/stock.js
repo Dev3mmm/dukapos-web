@@ -190,7 +190,7 @@ export function render() {
       const ws = f.name.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); if (!ws.length || ws.join('').length < 2) return;
       const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); const me = nk(f.name.value);
       const list = C.S.products.filter((x) => x.id !== p.id && !x.deleted && ws.every((w) => nk(x.name + ' ' + (x.partNo || '')).includes(w))).slice(0, 6); if (!list.length) return;
-      have.hidden = false; have.append(h('b', {}, 'Already in your shop'), ...list.map((x) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { close(); edit(x); } }, h('b', {}, x.name), h('small', {}, (x.category || 'No category') + ' · ' + money(x.price) + ' · ' + x.stock + ' ' + (x.unit || 'pcs') + (nk(x.name) === me ? ' · SAME NAME' : '')))), h('small', {}, 'Tap one to open it and add stock. The same name in the same category cannot be saved twice.'));
+      have.hidden = false; have.append(h('b', {}, 'Already in your shop'), ...list.map((x) => h('button', { class: 'scan-hit light', type: 'button', onclick: () => { close(); edit(x); } }, h('b', {}, x.name), h('small', {}, (x.category || 'No category') + ' · ' + money(x.price) + ' · ' + x.stock + ' ' + (x.unit || 'pcs') + (nk(x.name) === me ? ' · SAME NAME' : C.similarProducts(f.name.value, '', p.id).includes(x) ? ' · LOOKS THE SAME' : '')))), h('small', {}, 'Tap one to open it and add stock. The same name in the same category cannot be saved twice.'));
     };
     f.name.addEventListener('input', showHave);
     let sTimer;
@@ -225,9 +225,15 @@ export function render() {
     f.barcode.addEventListener('change', checkCode);
     const save = async () => {
       try {
+        const nameWas = p.name;
         Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, price2: f.price2.value, warrantyMonths: f.warranty.value, cost: C.can('cost') ? f.cost.value : p.cost, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
+        const alike = C.similarProducts(p.name, p.partNo, p.id);
+        if (alike.length && (!p.id || nameWas !== p.name)) {
+          const a = alike[0]; const ok = await confirmBox('Warning: "' + p.name + '" looks the same as "' + a.name + '" (' + a.stock + ' ' + (a.unit || 'pcs') + ' in stock, ' + money(a.price) + ')' + (alike.length > 1 ? ' and ' + (alike.length - 1) + ' more' : '') + '. Keying it twice splits your stock. Cancel, then open the one that is already there and add stock to it. Save only if it is truly a different item.', 'Save anyway', 'Cancel', false);
+          if (!ok) return;
+        }
         let republish = false; const saved = await C.saveProduct(p); if (p.__photo) { await db.put('photos', { id: saved.id, data: p.__photo }); p.__photo = ''; republish = true; } else if (p.__photoDel && p.id) { await db.put('photos', { id: p.id, data: '', deleted: true }); republish = true; } if (republish) import('./online.js').then(async (m) => { if ((await db.getSetting('plan', '')) === 'shop' && (await db.getSetting('onlineUrl', ''))) m.publishShop().catch(() => {}); }).catch(() => {}); close(); loadPhotos(); toast('Saved');
       } catch (e) { toast(e.message); }
     };

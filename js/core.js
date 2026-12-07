@@ -173,6 +173,18 @@ export async function recomputeStock() {
   }
   await loadProducts();
 }
+// Same thing typed twice in a different word order ("baiyun z-1903 brake pads suzuki" and "baiyun z-1903 suzuki brake pads"): same set of words, or the same part number.
+const wordSet = (t) => new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => w.length > 3 ? w.replace(/s$/, '') : w));
+export function similarProducts(name, partNo = '', excludeId = null) {
+  const a = wordSet(name); const pn = String(partNo || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (a.size < 2 && !pn) return [];
+  return state.products.filter((x) => x.id !== excludeId && !x.deleted).filter((x) => {
+    if (pn.length >= 3 && String(x.partNo || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === pn) return true;
+    const b = wordSet(x.name); if (a.size < 2 || b.size < 2) return false;
+    const both = [...a].filter((w) => b.has(w)).length; const all = new Set([...a, ...b]).size;
+    return both / all >= 0.8;
+  });
+}
 export async function saveProduct(p) {
   p.name = String(p.name || '').trim();
   if (!p.name) throw new Error('Name needed');
