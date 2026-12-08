@@ -137,6 +137,7 @@ async function syncTarget(base, key, holder) {
       if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0, _sent: { cloud: r.updatedAt, hub: r.updatedAt } }); touched = true; if (r.store === 'config') await C.applyConfig(r.data); if (r.store === 'photos') await db.setSetting('onlineFp', ''); }
     }
     holder.cursor = j.cursor; if (j.expires) holder.expires = j.expires;
+    if (holder.kind === 'cloud') await save(); // keep the cursor now: a restart must not re-pull the whole shop
     if (!j.more && !changes.more) break;
   }
   return touched;
