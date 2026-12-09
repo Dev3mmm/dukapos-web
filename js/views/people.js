@@ -201,16 +201,20 @@ async function waitPanel() {
         close(); toast('Saved. They get a text when it is in stock'); refresh(); } catch (e) { toast(e.message); } } }, 'Save'))));
     if (phone0) ph.dispatchEvent(new Event('input'));
   };
-  add(box, h('div', { class: 'toolbar' }, h('b', {}, by.size + ' people waiting'), h('button', { class: 'btn', onclick: () => itemDialog() }, t('+ Add to waitlist'))),
-    by.size ? [...by.entries()].map(([phone, arr]) => h('div', { class: 'prow' },
+  const emptyMsg = 'Nobody waiting. When an item is out, tap it at the till, or add what they asked for here (even if it is not in your shop). They get a text by themselves when it is in stock.';
+  const list = h('div', {});
+  const draw = (q) => { q = String(q || '').toLowerCase().trim(); const m = [...by.entries()].filter(([phone, arr]) => !q || (phone + ' ' + showPhone(phone) + ' ' + arr.map((w) => (w.name || '') + ' ' + C.waiterLabel(w)).join(' ')).toLowerCase().includes(q)); list.replaceChildren(...(m.length ? m.map(row) : [h('div', { class: 'empty' }, by.size ? 'Nothing matches.' : emptyMsg)])); };
+  const row = ([phone, arr]) => h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, arr[0].name || showPhone(phone)), h('small', {}, showPhone(phone)),
         ...arr.map((w) => { const p = w.pid && C.S.byId.get(w.pid); return h('div', { class: 'retrow' }, h('span', {}, C.waiterLabel(w) + (p ? ' \u00B7 ' + p.stock + ' in stock' : ' \u00B7 not in shop yet')),
           h('button', { class: 'btn sm ghost', onclick: () => itemDialog(phone, w) }, 'Edit'),
           p && p.stock > 0 ? h('button', { class: 'btn sm', onclick: async () => { const n = await C.notifyWaiters(w.pid); C.flushOutbox(); toast(n + ' SMS queued'); refresh(); } }, 'Text now') : null,
           h('button', { class: 'btn sm ghost danger', onclick: async () => { await C.removeWaiter(w.id); refresh(); } }, 'Remove')); })),
       h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => itemDialog(phone) }, '+ Item'),
-        h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Remove ' + (arr[0].name || showPhone(phone)) + ' from the waitlist?')) { for (const w of arr) await C.removeWaiter(w.id); refresh(); } } }, t('Clear')))))
-      : h('div', { class: 'empty' }, 'Nobody waiting. When an item is out, tap it at the till, or add what they asked for here. They get a text by themselves when it is in stock.'));
+        h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Remove ' + (arr[0].name || showPhone(phone)) + ' from the waitlist?')) { for (const w of arr) await C.removeWaiter(w.id); refresh(); } } }, t('Clear'))));
+  add(box, h('div', { class: 'toolbar' }, inp({ class: 'search', placeholder: 'Search name, phone or item', oninput: (e) => draw(e.target.value) }), h('button', { class: 'btn', onclick: () => itemDialog() }, t('+ Add to waitlist'))),
+    h('div', { class: 'statline' }, h('span', {}, by.size + ' people waiting')), list);
+  draw();
   return box;
 }
 

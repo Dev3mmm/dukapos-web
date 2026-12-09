@@ -107,7 +107,9 @@ export function render() {
   }
   function receive(p) {
     const packs = C.packsOf(p); const unitName = p.unit || 'pcs';
-    const inUnit = sel([['1', unitName], ...packs.map((k) => [String(k.qty), k.name + ' (' + k.qty + ' ' + unitName + ')'])], '1');
+    const inUnit = sel([['1', unitName], ...packs.map((k) => [String(k.qty), k.name + ' (' + k.qty + ' ' + unitName + ')']), ['set', 'Set (I type how many ' + unitName + ' in one set)']], '1');
+    const setSize = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many ' + unitName + ' in one set? e.g. 2 or 4', hidden: true });
+    const mult = () => (inUnit.value === 'set' ? num(setSize.value) : num(inUnit.value)) || 1;
     const qty = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How many' });
     const cost = inp({ type: 'number', inputmode: 'decimal', value: C.can('cost') ? p.cost || '' : '', disabled: !C.can('cost'), placeholder: 'Cost of one (as chosen above)' });
     const note = inp({ placeholder: 'Supplier / note (optional)' });
@@ -115,13 +117,13 @@ export function render() {
     const creditBox = C.can('cost') ? h('div', { class: 'card' }, h('label', { class: 'chk' }, onCredit, h('span', {}, 'I have not paid for this yet (add it to what I owe)')), field('Supplier', supSel), field('Pay by (optional)', dueIn)) : null;
     const batch = inp({ placeholder: 'Batch number (optional)' }); const exp = inp({ type: 'month', placeholder: 'Expiry' });
     const live = h('small', {}, '');
-    const calc = () => { const m = num(inUnit.value) || 1; live.textContent = num(qty.value) > 0 ? '= ' + (num(qty.value) * m) + ' ' + unitName + ' added to stock' + (num(cost.value) > 0 ? ', cost ' + money(num(cost.value) / m) + ' per ' + unitName : '') : ''; };
-    [inUnit, qty, cost].forEach((e) => e.addEventListener('input', calc));
-    const close = modal('Receive ' + p.name, h('div', {}, h('p', {}, 'Now in stock: ' + p.stock + ' ' + unitName), packs.length ? field('Receiving in', inUnit) : null, field('Quantity', qty), field('Cost price of one', cost), live, field('Note', note), creditBox,
+    const calc = () => { setSize.hidden = inUnit.value !== 'set'; const m = mult(); live.textContent = num(qty.value) > 0 ? '= ' + (num(qty.value) * m) + ' ' + unitName + ' added to stock' + (num(cost.value) > 0 ? ', cost ' + money(num(cost.value) / m) + ' per ' + unitName : '') : ''; };
+    [inUnit, setSize, qty, cost].forEach((e) => e.addEventListener('input', calc));
+    const close = modal('Receive ' + p.name, h('div', {}, h('p', {}, 'Now in stock: ' + p.stock + ' ' + unitName), field('Receiving in', h('div', {}, inUnit, setSize)), field('Quantity', qty), field('Cost price of one', cost), live, field('Note', note), creditBox,
       h('div', { class: 'grid2' }, field('Batch no.', batch), field('Expires (month)', exp)),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => {
         try {
-          const m = num(inUnit.value) || 1; const expTs = exp.value ? new Date(exp.value + '-01T00:00:00').setMonth(new Date(exp.value + '-01').getMonth() + 1) - 1 : 0; // end of that month
+          if (inUnit.value === 'set' && !(num(setSize.value) > 0)) throw new Error('Type how many ' + unitName + ' are in one set'); const m = mult(); const expTs = exp.value ? new Date(exp.value + '-01T00:00:00').setMonth(new Date(exp.value + '-01').getMonth() + 1) - 1 : 0; // end of that month
           const res = await C.receiveStock(p.id, num(qty.value) * m, num(cost.value) > 0 ? num(cost.value) / m : 0, note.value, { batch: batch.value, expiry: expTs });
           if (onCredit.checked) { const total = num(qty.value) * num(cost.value); if (!supSel.value) throw new Error('Choose the supplier you owe'); if (!(total > 0)) throw new Error('Type the cost so we can record what you owe'); await C.addLedgerEntry(supSel.value, { kind: 'bill', amount: total, note: 'Stock: ' + p.name + ' x' + num(qty.value), due: dueIn.value ? new Date(dueIn.value + 'T09:00:00').getTime() : null }); }
           close(); toast(onCredit.checked ? 'Stock updated and added to what you owe' : 'Stock updated'); draw(); afterReceive(p, res);
@@ -158,7 +160,7 @@ export function render() {
       barcode: inp({ value: p.barcode || '', inputmode: 'numeric', placeholder: 'Scan or type (optional)' }),
       codes: inp({ value: (p.codes || []).join(', '), placeholder: 'Other barcodes of the same item, separated by commas' }),
       category: inp({ value: p.category || '', placeholder: 'e.g. Arm bushing, Brake pads, Rims' }),
-      unit: sel(UNITS.map((u) => [u, u]), p.unit || 'pcs'),
+      unit: sel([...UNITS, ...(p.unit && !UNITS.includes(p.unit) ? [p.unit] : []), '__other'].map((u) => [u, u === '__other' ? 'Other (type my own)...' : u]), p.unit || 'pcs'),
       price: inp({ type: 'number', inputmode: 'decimal', value: p.price || '' }), price2: inp({ type: 'number', inputmode: 'decimal', value: p.price2 || '', placeholder: 'Trade price (optional)' }), warranty: inp({ type: 'number', inputmode: 'decimal', value: p.warrantyMonths || '', placeholder: 'Months (blank = none)' }),
       cost: inp({ type: 'number', inputmode: 'decimal', value: p.cost || '' }),
       stock: inp({ type: 'number', inputmode: 'decimal', value: p.id ? p.stock : '', disabled: !!p.id }),
@@ -172,6 +174,9 @@ export function render() {
       fits: inp({ value: p.fits || '', placeholder: 'e.g. Toyota Corolla 2008-2013; Probox; Fielder' }), loc: inp({ value: p.loc || '', placeholder: 'e.g. A3, back store' }), xref: inp({ value: p.xref || '', placeholder: 'Other part numbers that replace it' }),
       sellBy: sel([['', 'By the piece (1, 2, 3...)'], ['weight', 'By weight or length (customer says how much)']], p.sellBy || ''),
     };
+    const unitOwn = inp({ placeholder: 'Type your unit, e.g. heap, bunch, sack, tin', hidden: true, maxlength: 20 });
+    f.unit.addEventListener('change', () => { unitOwn.hidden = f.unit.value !== '__other'; if (!unitOwn.hidden) unitOwn.focus(); });
+    const unitVal = () => { if (f.unit.value !== '__other') return f.unit.value; const u = unitOwn.value.trim().toLowerCase(); if (!u) throw new Error('Type your unit'); return u; };
     const pk0 = C.packsOf(p); const pk = [0, 1, 2].map((n) => ({ name: inp({ value: pk0[n] ? pk0[n].name : '', placeholder: ['e.g. 2 tabs', 'e.g. strip', 'e.g. box'][n] }), qty: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].qty : '', placeholder: 'units' }), price: inp({ type: 'number', inputmode: 'decimal', value: pk0[n] ? pk0[n].price : '', placeholder: 'price' }) }));
     const sc = h('button', { class: 'btn ghost sm', onclick: () => openScanner({ onCode: (c) => { f.barcode.value = c; setTimeout(checkCode, 80); } }) }, t('Scan'));
     // Scan any number of other bar codes of the same item: each one is added to the box, the camera stays open.
@@ -226,7 +231,7 @@ export function render() {
     const save = async () => {
       try {
         const nameWas = p.name;
-        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: f.unit.value, vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, price2: f.price2.value, warrantyMonths: f.warranty.value, cost: C.can('cost') ? f.cost.value : p.cost, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
+        Object.assign(p, { name: f.name.value, barcode: f.barcode.value, codes: f.codes.value, category: f.category.value, unit: unitVal(), vat: f.vat.value, supplierId: f.supplier.value, reorderQty: f.reorder.value, price: f.price.value, price2: f.price2.value, warrantyMonths: f.warranty.value, cost: C.can('cost') ? f.cost.value : p.cost, minStock: f.minStock.value, sellBy: f.sellBy.value, desc: f.desc.value.trim(), partNo: f.partNo.value, oeNo: f.oeNo.value, brand: f.brand.value, grade: f.grade.value, fits: f.fits.value, loc: f.loc.value, xref: f.xref.value,
           alt: null, packs: pk.filter((k) => k.name.value.trim() && num(k.qty.value) > 0 && num(k.price.value) > 0).map((k) => ({ name: k.name.value.trim(), qty: num(k.qty.value), price: num(k.price.value) })) });
         if (!p.id) p.stock = f.stock.value;
         const alike = C.similarProducts(p.name, p.partNo, p.id);
@@ -241,7 +246,7 @@ export function render() {
       h('div', { class: 'pcard' }, h('h4', {}, '1. What is it?'), field(t('Name'), f.name), have, sugg, field('Category', h('div', {}, f.category, catChips(f.category))), field('Barcode (scan or type, optional)', h('div', { class: 'inrow' }, f.barcode, sc)), note),
       h('div', { class: 'pcard' }, h('h4', {}, '2. Price and stock'),
       h('div', { class: 'grid2' }, field('Selling price', f.price), C.can('cost') ? field('Cost price', f.cost) : null),
-      h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', f.unit)),
+      h('div', { class: 'grid2' }, field(p.id ? 'In stock (use + Stock or Stock take)' : 'Opening stock', f.stock), field('Unit', h('div', {}, f.unit, unitOwn))),
       field('Warn me when stock is at or below', f.minStock, 'Blank = shop default'),
       ),
       h('details', { open: true }, h('summary', {}, 'Photo and description for the online shop'), photoBox(p), field('Description', f.desc)),

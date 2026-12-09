@@ -116,8 +116,14 @@ export function render() {
     }
     const list = C.findProducts(q, 60);
     results.replaceChildren(...(list.length ? paged(list) : [h('div', { class: 'empty' }, 'Nothing found. ',
-      C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null)]));
+      C.can('stock') ? h('button', { class: 'link', onclick: () => customItem(search.value) }, 'Sell it as a custom item') : null, ' ',
+      h('button', { class: 'link', onclick: () => asked(search.value) }, 'Customer asked for it? Add to waitlist'))]));
   };
+  function asked(text) {
+    const want = inp({ placeholder: 'What they asked for', value: text || '' }); const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
+    const close = modal('Customer asked for an item you do not have', h('div', {}, h('p', {}, 'It goes on the waitlist. When you add this item to stock, they get a text.'), field('Item', want), field(t('Phone'), ph), field(t('Name'), nm),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ want: want.value, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
+  }
   function outOfStock(p) {
     const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
     const close = modal(p.name + ' is out of stock', h('div', {}, h('p', {}, 'Take the customer\'s number. When it is back, you can tell them with one tap.'), field(t('Phone'), ph), field(t('Name'), nm),
