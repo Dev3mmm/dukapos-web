@@ -1,3 +1,4 @@
+import { cameraPhoto } from '../photo.js';
 import * as C from '../core.js';
 import { h, money, num, normPhone, showPhone, canPickContact, pickPhoneContact, toast, dateStr, timeStr, isoDate, printReceipt, beep } from '../util.js';
 import { modal, field, inp, sel, askPin, confirmBox, gotoSettings } from '../ui.js';
@@ -121,8 +122,10 @@ export function render() {
   };
   function asked(text) {
     const want = inp({ placeholder: 'What they asked for', value: text || '' }); const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
-    const close = modal('Customer asked for an item you do not have', h('div', {}, h('p', {}, 'It goes on the waitlist. When you add this item to stock, they get a text.'), field('Item', want), field(t('Phone'), ph), field(t('Name'), nm),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ want: want.value, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
+    let photo = ''; const pv = h('img', { alt: '', hidden: true, style: 'max-height:80px;max-width:140px;border-radius:.4rem' });
+    const shot = h('button', { type: 'button', class: 'btn sm ghost', onclick: async () => { const d = await cameraPhoto(); if (d) { photo = d; pv.src = d; pv.hidden = false; } } }, 'Add photo of the item');
+    const close = modal('Customer asked for an item you do not have', h('div', {}, h('p', {}, 'It goes on the waitlist. When you add this item to stock, they get a text.'), field('Item', want), h('div', { class: 'row wrap' }, shot, pv), field(t('Phone'), ph), field(t('Name'), nm),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ want: want.value, phone: ph.value, name: nm.value, photo }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
   }
   function outOfStock(p) {
     const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });

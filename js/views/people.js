@@ -4,6 +4,7 @@ import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate, canPickContact, pickPhoneContact } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox, productSelect, contactBtn } from '../ui.js';
 import { supplierForm } from './suppliers.js';
+import { cameraPhoto } from '../photo.js';
 import { quotesPanel } from './quotes.js';
 import { explainPayment } from './explain.js';
 import { pickCustomer, attachSuggest } from './custpick.js';
@@ -219,15 +220,22 @@ async function waitPanel() {
     const want = inp({ placeholder: 'e.g. brake pads for Toyota Axio, brake fluid DOT4', value: w0 ? (w0.want || '') : '' });
     const ph = inp({ type: 'tel', placeholder: '07xx xxx xxx', value: phone0 ? showPhone(phone0) : '' }), nm = inp({ placeholder: 'Name (optional)', value: (w0 && w0.name) || '' });
     if (phone0) ph.disabled = true;
+    let photo = w0 ? w0.photo || '' : '';
+    const pv = h('img', { alt: '', style: 'max-height:80px;max-width:140px;border-radius:.4rem', hidden: !photo, src: photo || '' });
+    const shot = h('button', { type: 'button', class: 'btn sm ghost', onclick: async () => { const d = await cameraPhoto(); if (d) { photo = d; pv.src = d; pv.hidden = false; } } }, 'Add photo of the item');
     const hint = h('div', { class: 'hint', hidden: true });
     ph.addEventListener('input', () => { const n = normPhone(ph.value); const k = n && C.S.waiters.find((x) => x.phone === n && x.name); if (k && !nm.value.trim()) nm.value = k.name; const c = n ? C.S.waiters.filter((x) => x.phone === n && !x.notified) : []; hint.hidden = !c.length; hint.textContent = 'Already waiting for: ' + c.map(C.waiterLabel).join(', ') + '. This is added to the same person.'; });
-    const close = modal(w0 ? 'Change what they want' : 'Customer wants an item that is out', h('div', {}, field(t('Phone'), ph), field(t('Name'), nm), hint, field('Item in my shop', ps2.box), field('Or type what they asked for', want),
+    const close = modal(w0 ? 'Change what they want' : 'Customer wants an item that is out', h('div', {}, field(t('Phone'), ph), field(t('Name'), nm), hint, field('Item in my shop', ps2.box), field('Or type what they asked for', want), h('div', { class: 'row wrap' }, shot, pv),
       h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
-        if (w0) { await C.editWaiter(w0.id, { pid: pid.value, want: want.value, name: nm.value }); } else { await C.addWaiter({ pid: pid.value, want: want.value, phone: ph.value, name: nm.value }); }
+        if (w0) { await C.editWaiter(w0.id, { pid: pid.value, want: want.value, name: nm.value, photo }); } else { await C.addWaiter({ pid: pid.value, want: want.value, phone: ph.value, name: nm.value, photo }); }
         close(); toast('Saved. They get a text when it is in stock'); refresh(); } catch (e) { toast(e.message); } } }, 'Save'))));
     if (phone0) ph.dispatchEvent(new Event('input'));
   };
   const emptyMsg = 'Nobody waiting. When an item is out, tap it at the till, or add what they asked for here (even if it is not in your shop). They get a text by themselves when it is in stock.';
+  // Most asked for: how many different people want each item, with the photo, so you know what to stock.
+  const demandBox = () => { const dl = C.demandList().slice(0, 8); if (!dl.length) return null;
+    return h('div', { class: 'card' }, h('b', {}, 'Most asked for'), ...dl.map((o) => h('div', { class: 'retrow' }, o.photo ? h('img', { src: o.photo, alt: '', style: 'width:42px;height:42px;object-fit:cover;border-radius:.3rem' }) : null,
+      h('span', {}, o.label + (o.pid ? '' : ' · not in shop')), h('b', { class: o.n >= 4 ? 'bad' : '' }, o.n + (o.n === 1 ? ' person' : ' people') + (o.n >= 4 ? ' · STOCK IT' : ''))))); };
   const list = h('div', {});
   const draw = (q) => { q = String(q || '').toLowerCase().trim(); const m = [...by.entries()].filter(([phone, arr]) => !q || (phone + ' ' + showPhone(phone) + ' ' + arr.map((w) => (w.name || '') + ' ' + C.waiterLabel(w)).join(' ')).toLowerCase().includes(q)); list.replaceChildren(...(m.length ? m.map(row) : [h('div', { class: 'empty' }, by.size ? 'Nothing matches.' : emptyMsg)])); };
   const row = ([phone, arr]) => h('div', { class: 'prow' },
@@ -239,7 +247,7 @@ async function waitPanel() {
       h('div', { class: 'pact' }, h('button', { class: 'btn sm', onclick: () => itemDialog(phone) }, '+ Item'),
         h('button', { class: 'btn sm ghost danger', onclick: async () => { if (await confirmBox('Remove ' + (arr[0].name || showPhone(phone)) + ' from the waitlist?')) { for (const w of arr) await C.removeWaiter(w.id); refresh(); } } }, t('Clear'))));
   add(box, h('div', { class: 'toolbar' }, inp({ class: 'search', placeholder: 'Search name, phone or item', oninput: (e) => draw(e.target.value) }), h('button', { class: 'btn', onclick: () => itemDialog() }, t('+ Add to waitlist'))),
-    h('div', { class: 'statline' }, h('span', {}, by.size + ' people waiting')), list);
+    h('div', { class: 'statline' }, h('span', {}, by.size + ' people waiting')), demandBox(), list);
   draw();
   return box;
 }

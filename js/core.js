@@ -884,26 +884,37 @@ export async function creditReminders() {
 // ---------- waitlist ----------
 export const waitingFor = (pid) => state.waiters ? state.waiters.filter((w) => w.pid === pid && !w.notified) : [];
 export async function loadWaiters() { state.waiters = (await db.all('waitlist')).filter((w) => !w.deleted); }
-export async function addWaiter({ pid, phone, name, want }) {
+export async function addWaiter({ pid, phone, name, want, photo = '' }) {
   const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
   want = String(want || '').trim(); pid = pid || null; if (!pid && !want) throw new Error('Say what they want');
   await loadWaiters();
   const dup = state.waiters.find((w) => !w.notified && w.phone === n && (pid ? w.pid === pid : !w.pid && (w.want || '').toLowerCase() === want.toLowerCase()));
-  if (dup) return dup;
+  if (dup) { if (photo && !dup.photo) { dup.photo = photo; await db.put('waitlist', dup); await loadWaiters(); } return dup; }
   const known = state.waiters.find((w) => w.phone === n && w.name); const cu = await customerByPhone(n);
-  const w = { pid, want: pid ? '' : want, phone: n, name: name || (known && known.name) || (cu && cu.name) || '', ts: Date.now(), notified: false };
+  const w = { pid, want: pid ? '' : want, phone: n, name: name || (known && known.name) || (cu && cu.name) || '', ts: Date.now(), notified: false, ...(photo ? { photo } : {}) };
   await db.put('waitlist', w); await loadWaiters(); return w;
 }
 // Change what one person asked for (a catalogue product or free words like "brake fluid DOT4"), or the name on all their lines.
-export async function editWaiter(id, { pid, want, name }) {
+export async function editWaiter(id, { pid, want, name, photo }) {
   const w = (await db.all('waitlist')).find((x) => x.id === id); if (!w) throw new Error('Entry not found');
   if (pid !== undefined || want !== undefined) { w.pid = pid || null; w.want = pid ? '' : String(want || '').trim(); if (!w.pid && !w.want) throw new Error('Say what they want'); }
+  if (photo !== undefined) { if (photo) w.photo = photo; else delete w.photo; }
   await db.put('waitlist', w);
   if (name !== undefined) for (const o of (await db.all('waitlist')).filter((x) => x.phone === w.phone && !x.deleted)) { o.name = String(name).trim(); await db.put('waitlist', o); }
   await loadWaiters(); return w;
 }
 export async function removeWaiter(id) {
   const w = (await db.all('waitlist')).find((x) => x.id === id); if (!w) return; w.deleted = true; await db.put('waitlist', w); await loadWaiters();
+}
+// What people keep asking for: every request grouped by product (or by the words typed), most asked first. One photo per item is shared by all its requests.
+export function demandList() {
+  const g = new Map();
+  for (const w of state.waiters || []) {
+    const k = w.pid ? 'p' + w.pid : 'w' + String(w.want || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const o = g.get(k) || { key: k, label: waiterLabel(w), pid: w.pid || null, phones: new Set(), photo: '', last: 0 };
+    o.phones.add(w.phone); if (w.photo && !o.photo) o.photo = w.photo; o.last = Math.max(o.last, w.ts || 0); g.set(k, o);
+  }
+  return [...g.values()].map((o) => ({ ...o, n: o.phones.size })).sort((a, b) => b.n - a.n || b.last - a.last);
 }
 export const waiterLabel = (w) => { const p = w.pid && state.byId.get(w.pid); return p ? p.name : (w.want || 'Item removed'); };
 async function smsWaiter(w, p, text) {
