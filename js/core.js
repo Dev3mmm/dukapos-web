@@ -491,10 +491,11 @@ export async function debtors() {
 export async function setPromise(cid, ts, exact = false) {
   const c = await db.get('customers', cid); c.promise = ts || null; c.promiseExact = !!(ts && exact); c.nagCount = 0; c.lastNag = 0; await db.put('customers', c);
 }
-export async function creditPayment(cid, amount, mode, ref = '') {
+// forKey (optional) = the debt line this money was meant for (see creditLines key); the rest of the debts are paid oldest first.
+export async function creditPayment(cid, amount, mode, ref = '', forKey = '') {
   amount = num(amount); if (amount <= 0) throw new Error('Amount must be above 0');
   const bal = await customerBalance(cid);
-  await db.put('payments', { customerId: cid, ts: Date.now(), amount, mode, ref });
+  await db.put('payments', { customerId: cid, ts: Date.now(), amount, mode, ref, ...(forKey ? { forKey } : {}) });
   const c = await db.get('customers', cid);
   const left = bal - amount;
   if (left <= 0.5) { c.promise = null; await db.put('customers', c); }
@@ -817,25 +818,32 @@ export function creditSchedule(c) {
   const base = c.promise ? (c.promiseExact ? 'text at ' + timeStr(c.promise) + (startOfDay(c.promise) === startOfDay(now) ? '' : ' ' + dateStr(c.promise)) : 'will pay ' + dateStr(c.promise)) : 'no date, texting every ' + gapD + ' day' + (gapD > 1 ? 's' : '');
   return { text: base + ' · next text ' + (next <= now ? 'today' : dateStr(next)), overdue, next };
 }
-// Unpaid credit sales, oldest first. Repayments are applied to the oldest first.
+// Unpaid credit sales and written-down debts, oldest first. A payment aimed at one debt (forKey) goes there first; the rest is applied to the oldest.
 export async function creditLines(cid) {
   const cu = await db.get('customers', cid);
-  const sales = [...((cu && cu.opening) || []).map((o) => ({ ts: o.ts, pay: { credit: o.amount }, total: o.amount, items: [{ name: o.note || 'Earlier balance', qty: 1 }] })), ...(await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0)].sort((a, b) => a.ts - b.ts);
-  let repaid = ((await db.byIndex('payments', 'customerId', cid)).filter((p) => !p.voided)).reduce((a, p) => a + p.amount, 0);
+  const sales = [...((cu && cu.opening) || []).map((o) => ({ key: 'o:' + o.ts, ts: o.ts, pay: { credit: o.amount }, total: o.amount, items: [{ name: o.note || 'Earlier balance', qty: 1 }] })), ...(await db.byIndex('sales', 'customerId', cid)).filter((s) => !s.voided && s.pay.credit > 0).map((s) => ({ ...s, key: 's:' + s.id }))].sort((a, b) => a.ts - b.ts);
+  const pays = (await db.byIndex('payments', 'customerId', cid)).filter((p) => !p.voided);
+  const owedOf = (s) => s.pay.credit - (s.returns || []).filter((r) => r.mode === 'credit').reduce((a, r) => a + r.amount, 0);
+  const got = new Map(); let loose = 0;
+  for (const p of pays) {
+    const t = p.forKey && sales.find((s) => s.key === p.forKey);
+    if (!t) { loose += p.amount; continue; }
+    const room = owedOf(t) - (got.get(t.key) || 0); const take = Math.max(0, Math.min(p.amount, room));
+    got.set(t.key, (got.get(t.key) || 0) + take); loose += p.amount - take;
+  }
   const out = [];
   for (const s of sales) {
-    let owed = s.pay.credit - (s.returns || []).filter((r) => r.mode === 'credit').reduce((a, r) => a + r.amount, 0);
-    if (owed <= 0) continue;
-    const take = Math.min(repaid, owed); repaid -= take; owed -= take;
-    if (owed > 0.5) out.push({ ts: s.ts, items: s.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name).join(', '), total: s.total, paid: s.total - s.pay.credit + take, owed });
+    let owed = owedOf(s); if (owed <= 0) continue;
+    let take = got.get(s.key) || 0; const more = Math.min(loose, owed - take); loose -= more; take += more; owed -= take;
+    if (owed > 0.5) out.push({ key: s.key, ts: s.ts, items: s.items.map((i) => (i.qty !== 1 ? i.qty + ' x ' : '') + i.name).join(', '), total: s.total, paid: s.total - s.pay.credit + take, owed });
   }
   return out;
 }
 export function creditText(c, balance, lines = []) {
   const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
   const sh = (ts) => new Date(ts).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
-  const last = lines.slice(-3);
-  const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 3 ? ' and ' + (lines.length - 3) + ' earlier' : '') + '.' : '';
+  const last = lines.slice(0, 5);
+  const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 5 ? ' and ' + (lines.length - 5) + ' more' : '') + '.' : '';
   const due = c.promise && !c.promiseExact ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
   const how = payInfoText() ? ' Please pay ' + payInfoText() + '.' : ' Please pay by M-Pesa or visit us.';
   return 'Hello' + nm + ', this is ' + state.shop.name + '.' + detail + ' Total owed ' + ksh(balance) + '.' + due + how + ' Reply STOP to stop these reminders.';

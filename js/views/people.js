@@ -130,10 +130,20 @@ async function story(d, box) {
     e.kind === 'credit' && e.opening ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => editDebtModal(d, e, () => { close(); box.parentNode.parentNode.refresh(); }) }, 'Edit'), h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this debt of ' + money(e.amount) + '?', 'Remove'))) return; await C.removeOpeningDebt(d.id, e.ts); close(); box.parentNode.parentNode.refresh(); } }, 'Remove')) : null,
     e.kind === 'credit' && e.id ? h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: async () => { const sale = await db.get('sales', e.id); if (!sale) return toast('Sale not found'); (await import('./more.js')).editSaleModal(sale, () => { close(); box.parentNode.parentNode.refresh(); }); } }, 'Fix price')) : null)) : h('div', { class: 'empty' }, 'Nothing recorded')));
 }
-function payModal(d, box) {
+async function payModal(d, box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')], ['cheque', 'Cheque'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number / bank reference (optional)' });
-  const close = modal('Payment from ' + (d.name || showPhone(d.phone)), h('div', {}, h('p', {}, 'Owes ' + money(d.balance)), field('Amount', amt), field('Paid by', mode), field('Code', ref),
-    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const left = await C.creditPayment(d.id, amt.value, mode.value, ref.value.toUpperCase()); close(); toast(left > 0.5 ? 'Balance now ' + money(left) : 'Fully paid'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
+  // Several things owed: say which one this money is for (or leave it for the oldest first).
+  const lines = await C.creditLines(d.id); let forKey = '';
+  const pick = h('div', {});
+  const drawPick = () => {
+    if (lines.length < 2) { pick.replaceChildren(); return; }
+    pick.replaceChildren(h('small', {}, 'What is this payment for?'),
+      h('div', { class: 'chips' }, h('button', { type: 'button', class: 'chip' + (!forKey ? ' on' : ''), onclick: () => { forKey = ''; amt.value = d.balance; drawPick(); } }, 'Everything (oldest first)'),
+        lines.map((l) => h('button', { type: 'button', class: 'chip' + (forKey === l.key ? ' on' : ''), onclick: () => { forKey = l.key; amt.value = l.owed; drawPick(); } }, l.items.slice(0, 28) + ' · ' + dateStr(l.ts) + ' · owes ' + money(l.owed)))));
+  };
+  drawPick();
+  const close = modal('Payment from ' + (d.name || showPhone(d.phone)), h('div', {}, h('p', {}, 'Owes ' + money(d.balance) + (lines.length > 1 ? ' in ' + lines.length + ' parts' : '')), pick, field('Amount (part payments are fine)', amt), field('Paid by', mode), field('Code', ref),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { const left = await C.creditPayment(d.id, amt.value, mode.value, ref.value.toUpperCase(), forKey); close(); toast(left > 0.5 ? 'Balance now ' + money(left) : 'Fully paid'); box.parentNode.parentNode.refresh(); } catch (e) { toast(e.message); } } }, t('Save')))));
 }
 function dateModal(d, box) {
   const gap = Number(C.S.shop.credGap) || 2;
