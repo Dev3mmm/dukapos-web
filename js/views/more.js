@@ -3,7 +3,7 @@ import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, download, isoDate, printReceipt } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox, askPin, settingsLink, productSelect } from '../ui.js';
 import { openLink } from '../util.js';
-import { receiptHtml, showReceipt, doPrint } from './sell.js';
+import { receiptHtml, showReceipt, doPrint, shareReceipt } from './sell.js';
 import { t } from '../i18n.js';
 import * as Sync from '../sync.js';
 import * as esc from '../escpos.js';
@@ -114,6 +114,7 @@ async function showSale(s, box) {
   const close = modal('Sale ' + s.no, h('div', {}, h('div', { id: 'print-area' }, receiptHtml(s, bal)), retBox,
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => doPrint(s, bal) }, 'Print again'),
+      h('button', { class: 'btn ghost', onclick: () => shareReceipt(s, bal) }, 'Share PDF'),
       !s.voided ? h('button', { class: 'btn ghost', onclick: () => editSaleModal(s, () => { close(); box.parentNode.parentNode.refresh(); }) }, 'Fix prices') : null,
       !s.voided ? h('button', { class: 'btn danger ghost', onclick: async () => {
         if (!C.can('void')) { const pin = await askPin('Owner PIN to return this sale'); if (pin !== C.S.shop.ownerPin) return toast('Wrong PIN'); }

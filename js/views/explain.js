@@ -87,6 +87,13 @@ export async function explainPayment(m, done, editing = false) {
       finish();
     } catch (e) { toast(e.message); }
   } }, editing ? 'Save changes' : 'Record this sale');
+  // Not a product at all (an ad, a service, a deposit): just write what it was for. It is kept as income with that note; no stock moves. Products can be linked later.
+  const why = inp({ placeholder: 'Or just write what it was for, e.g. advertising, delivery fee' });
+  const whyBtn = h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
+    const w = why.value.trim(); if (!w) return toast('Write what the payment was for');
+    lines.length = 0; lines.push({ pid: null, name: w, price: appl(), cost: 0, qty: 1, vat: 'B' }); draw(); rec.click();
+  } }, 'Save with this note');
+  const whyBox = editing ? null : h('div', { class: 'credrow' }, why, whyBtn);
   const debt = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
     const ds = await C.debtors(); if (!ds.length) return toast('Nobody owes you right now');
     const c2 = modal('Whose debt was this?', h('div', {}, ds.map((d) => h('button', { type: 'button', class: 'prd', onclick: async () => { await C.creditPayment(d.id, m.amount, key(m), m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); c2(); toast('Debt payment recorded'); finish(); } },
@@ -95,7 +102,7 @@ export async function explainPayment(m, done, editing = false) {
   const skip = h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); finish(); } }, 'Not for the shop');
   close = modal(editing ? 'Change what this payment was for' : 'What was this payment for?', h('div', {},
     h('div', { class: 'payinfo' }, h('b', {}, money(m.amount) + ' from ' + who(m)), h('small', { style: 'display:block' }, (m.source || 'M-Pesa') + ' · ' + m.code + ' · ' + dateStr(m.ts) + ' ' + timeStr(m.ts))),
-    sug, q, hits, list, debtPart, sum, h('div', { class: 'row end' }, ...(editing ? [h('button', { type: 'button', class: 'btn ghost sm danger', onclick: async () => { try { await C.undoPaymentMatch(m.code); toast('Taken back, the payment is open again'); finish(); } catch (e) { toast(e.message); } } }, 'Take back everything')] : [skip, debt]), rec)));
+    sug, q, hits, list, whyBox, debtPart, sum, h('div', { class: 'row end' }, ...(editing ? [h('button', { type: 'button', class: 'btn ghost sm danger', onclick: async () => { try { await C.undoPaymentMatch(m.code); toast('Taken back, the payment is open again'); finish(); } catch (e) { toast(e.message); } } }, 'Take back everything')] : [skip, debt]), rec)));
   if (editing) {
     const spec = await C.getPaymentMatch(m.code);
     if (spec) {

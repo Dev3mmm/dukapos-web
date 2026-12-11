@@ -5,7 +5,7 @@ const SW = {
   'Add discount': 'Weka punguzo', 'Clear': 'Futa', '+ custom item': '+ bidhaa nyingine',
   'Cart empty. Scan or tap a product.': 'Hakuna kitu bado. Skani au gusa bidhaa.',
   'Scan or type name / barcode / last digits': 'Skani au andika jina / barcode / tarakimu za mwisho',
-  'Save': 'Hifadhi', 'Cancel': 'Ghairi', 'Edit': 'Hariri', 'Delete': 'Futa', 'Print': 'Chapisha', 'Yes': 'Ndiyo', 'No': 'Hapana',
+  'Save': 'Hifadhi', 'Cancel': 'Ghairi', 'Edit': 'Hariri', 'Delete': 'Futa', 'Print': 'Chapisha', 'Share PDF': 'Tuma PDF', 'Yes': 'Ndiyo', 'No': 'Hapana',
   'Credit book': 'Madeni', 'Customers': 'Wateja', 'Waitlist': 'Orodha ya kusubiri', 'Offers': 'Matangazo', 'M-Pesa feed': 'Ujumbe wa M-Pesa',
   'Sales': 'Mauzo', 'Expenses': 'Matumizi', 'SMS outbox': 'SMS za kutuma', 'Settings': 'Mipangilio',
   '+ Add product': '+ Ongeza bidhaa', '+ Stock': '+ Ongeza stoo', 'Stock take': 'Hesabu ya stoo', 'Import CSV': 'Leta CSV', 'Export': 'Hamisha',

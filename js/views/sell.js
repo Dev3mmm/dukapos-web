@@ -415,8 +415,8 @@ export function receiptHtml(sale, balance) {
   const shop = C.S.shop;
   return h('div', { class: 'receipt' },
     shop.logo ? h('div', { class: 'c' }, h('img', { src: shop.logo, alt: '', style: 'max-width:60%;max-height:80px' })) : null, h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null, shop.vatOn && shop.kraPin ? h('div', { class: 'c' }, 'PIN ' + shop.kraPin) : null,
-    h('div', { class: 'c' }, 'Receipt ' + sale.no), h('div', { class: 'c' }, dateStr(sale.ts) + ' ' + timeStr(sale.ts)), h('hr'),
-    sale.items.map((i) => [h('div', { class: 'rl' }, h('span', {}, i.name + (i.qty !== 1 ? ' x' + i.qty : '')), h('span', {}, money(i.qty * i.price))), (i.serial || i.warrantyUntil) ? h('small', {}, [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ')) : null]),
+    h('div', { class: 'c' }, h('b', {}, 'SALES RECEIPT')), h('div', { class: 'rl' }, h('span', {}, 'No: ' + sale.no), h('span', {}, dateStr(sale.ts) + ' ' + timeStr(sale.ts))), h('hr'),
+    sale.items.map((i) => [h('div', { class: 'rl' }, h('span', {}, i.name), h('span', {}, money(i.qty * i.price))), h('small', {}, i.qty + ' x ' + money(i.price)), (i.serial || i.warrantyUntil) ? h('small', {}, [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ')) : null]),
     h('hr'),
     sale.discount ? h('div', { class: 'rl' }, h('span', {}, 'Discount'), h('span', {}, '-' + money(sale.discount))) : null,
     h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL'), h('span', {}, money(sale.total))),
@@ -428,13 +428,22 @@ export function receiptHtml(sale, balance) {
     sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
     shop.vatOn ? C.receiptData(sale).vat.map(([k, v]) => h('div', { class: 'rl' }, h('span', {}, k), h('span', {}, v))) : null,
     balance > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Your balance'), h('span', {}, money(balance))) : null,
-    h('hr'), h('div', { class: 'c' }, shop.footer), C.visitLine() ? h('div', { class: 'c' }, C.visitLine()) : null, C.receiptUrl(sale) ? h('div', { class: 'c' }, h('small', {}, C.receiptUrl(sale))) : null);
+    h('hr'), h('div', { class: 'c' }, shop.footer || 'Thank you.'), C.receiptUrl(sale) ? h('div', { class: 'c' }, h('small', {}, C.receiptUrl(sale))) : null);
 }
 
 export async function doPrint(sale, balance) {
   const B = window.AndroidBridge; const sh = C.S.shop;
   if (B && B.btPrint && sh.printer) { const w = Number(sh.paper) || 32; const rc = C.receiptData(sale, balance); rc.logoBytes = await logoRaster(sh.logo, w > 40 ? 576 : 384); B.btPrint(sh.printer, toBase64(receiptBytes(rc, w))); toast('Printing...'); return; }
   printReceipt();
+}
+
+// Share the receipt as a PDF through the phone's share sheet (WhatsApp, Telegram, SMS, email...). Browsers without it share the text.
+export async function shareReceipt(sale, balance) {
+  const B = window.AndroidBridge;
+  if (B && B.shareReceiptPdf) { if (!B.shareReceiptPdf(JSON.stringify(C.receiptData(sale, balance)), 'receipt-' + sale.no)) toast('Could not make the PDF'); return; }
+  const text = C.receiptText(sale, balance);
+  if (navigator.share) { try { await navigator.share({ title: 'Receipt ' + sale.no, text }); } catch (e) { /* cancelled */ } return; }
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
 }
 
 export function showReceipt(sale, balance) {
@@ -445,6 +454,7 @@ export function showReceipt(sale, balance) {
   const close = modal(t('Sale complete'), h('div', {}, h('div', { id: 'print-area' }, rc),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => doPrint(sale, balance) }, t('Print')),
+      h('button', { class: 'btn ghost', onclick: () => shareReceipt(sale, balance) }, t('Share PDF')),
       h('a', { class: 'btn ghost', href: wa, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
       h('button', { class: 'btn big-btn', onclick: () => { close(); const q = document.getElementById('q'); if (q && matchMedia('(pointer:fine)').matches) q.focus(); } }, t('New sale')))));
 }
