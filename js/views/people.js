@@ -31,7 +31,7 @@ async function creditPanel() {
       h('div', { class: 'row' },
         h('button', { class: 'btn sm', onclick: async () => { await C.creditPayment(d.id, m.amount, 'mpesa', m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); toast('Payment recorded'); box.parentNode.parentNode.refresh(); } }, 'Yes'),
         h('button', { class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'No')))),
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => debtModal(box) }, '+ Add someone who owes you'), h('button', { class: 'btn ghost', onclick: () => depositModal(box) }, '+ Customer left money')),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: () => debtModal(box) }, '+ Someone owes you'), h('button', { class: 'btn ghost', onclick: () => depositModal(box) }, '+ Customer left money')),
     h('div', { class: 'statline' }, h('span', {}, ds.length + ' owing'), h('b', {}, 'Total owed ' + money(total))),
     ...(held.length ? [h('div', { class: 'statline' }, h('b', {}, 'Money left with you (to use later)')), ...held.map((d) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone))), h('div', { class: 'pnum' }, h('b', { class: 'ok' }, money(d.held))), h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => depositModal(box, d) }, '+ Top up'), h('button', { class: 'btn sm ghost', onclick: () => story({ ...d, balance: -d.held }, box) }, 'Details'))))] : []),
     ds.length ? ds.map((d) => { const sch = C.creditSchedule(d); return h('div', { class: 'prow' },
@@ -57,6 +57,7 @@ async function depositModal(box, d0) {
   if (d0) { ph.value = showPhone(d0.phone); nm.value = d0.name || ''; }
   const sugg = attachSuggest(ph, nm, await C.allCustomers());
   const close = modal(d0 ? 'Top up ' + (d0.name || showPhone(d0.phone)) : 'Customer left money', h('div', {}, h('p', {}, 'The money waits on their name. When they take goods, tap "Use" at the till.'),
+    h('div', { class: 'row wrap' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
     h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, field('Amount (KSh)', amt), field('Paid by', mode), field('Code', ref),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
       if (!(num(amt.value) > 0)) throw new Error('Type how much they left');
@@ -83,7 +84,7 @@ async function debtModal(box, d0) {
   };
   ph.addEventListener('input', () => autoMatch(ph)); nm.addEventListener('input', () => autoMatch(nm)); if (d0) autoMatch(ph);
   const close = modal(d0 ? 'Add more debt for ' + (d0.name || showPhone(d0.phone)) : 'Someone owes you', h('div', {},
-    h('div', { class: 'row' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
+    h('div', { class: 'row wrap' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
     h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, match,
     field('Date they took it', took), h('b', {}, 'What they took (add each item with its price)'), items.el, h('label', { class: 'chk' }, takeStock, h('span', {}, 'Leaving the shop today: take them out of stock (the date above is then today)')), field('They will pay on (optional)', due),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
