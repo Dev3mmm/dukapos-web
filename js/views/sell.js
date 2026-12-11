@@ -158,7 +158,12 @@ export function render() {
   };
   // If drawing the results ever fails on this phone's data, say why on screen instead of showing nothing.
   const safeResults = () => { try { showResults(); } catch (e) { console.error(e); results.replaceChildren(h('div', { class: 'empty' }, 'Search error: ' + (e && e.message) + ' (tell Dev3mmm)')); } };
-  search.addEventListener('input', () => { shown = 40; safeResults(); });
+  // Some phone keyboards (and a field that kept focus from before) skip the input event, so the list stayed empty until a category was tapped.
+  // Listen to every typing event, and also check the box a few times a second as a safety net.
+  let lastQ = null;
+  const onType = () => { if (search.value === lastQ) return; lastQ = search.value; shown = 40; safeResults(); };
+  ['input', 'keyup', 'change', 'compositionend', 'paste', 'search'].forEach((ev) => search.addEventListener(ev, onType));
+  const poll = setInterval(() => { if (!search.isConnected) { if (root.isConnected === false && lastQ !== null) clearInterval(poll); return; } onType(); }, 250);
   search.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const hit = C.findProducts(search.value, 5);
