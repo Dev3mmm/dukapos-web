@@ -502,6 +502,12 @@ export async function creditPayment(cid, amount, mode, ref = '', forKey = '') {
   return left;
 }
 
+// A payment recorded by mistake: keep the record but stop counting it (the debt comes back).
+export async function voidCreditPayment(id) {
+  const p = await db.get('payments', id); if (!p) throw new Error('Payment not found');
+  p.voided = true; p.updatedAt = Date.now(); await db.put('payments', p); await audit('payment', 'Removed credit payment ' + ksh(p.amount)); return p;
+}
+
 // ---------- sales ----------
 export function cartTotals(items, discount = 0) {
   const sub = items.reduce((a, i) => a + i.qty * i.price, 0);

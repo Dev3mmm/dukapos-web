@@ -143,9 +143,11 @@ async function story(d, box) {
       row('Owed', money(x.pay.credit), 'tot'),
       h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost', onclick: async () => { (await import('./more.js')).editSaleModal(x, again); } }, 'Fix price'))));
   }
-  if (pays.length) parts.push(h('div', { class: 'card' }, h('b', {}, 'Paid so far'), ...pays.map((p) => row(dateStr(p.ts) + ' · ' + p.mode + (p.ref ? ' ' + p.ref : ''), '-' + money(p.amount)))));
+  if (pays.length) parts.push(h('div', { class: 'card' }, h('b', {}, 'Paid so far'), ...pays.map((p) => h('div', {}, row(dateStr(p.ts) + ' · ' + p.mode + (p.ref ? ' ' + p.ref : ''), '-' + money(p.amount)),
+    h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this payment of ' + money(p.amount) + '? The debt comes back.', 'Remove'))) return; await C.voidCreditPayment(p.id); again(); } }, 'Remove'))))));
+  parts.unshift(h('div', { class: 'row end' }, h('button', { class: 'btn sm', onclick: () => { close(); debtModal(box, d); } }, '+ Add debt')));
   parts.push(h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL OWED'), h('span', {}, money(d.balance))));
-  close = modal(d.name || showPhone(d.phone), h('div', {}, parts.length > 1 ? parts : h('div', { class: 'empty' }, 'Nothing recorded')));
+  close = modal(d.name || showPhone(d.phone), h('div', {}, parts.length > 2 ? parts : [parts[0], h('div', { class: 'empty' }, 'Nothing recorded')]));
 }
 async function payModal(d, box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')], ['cheque', 'Cheque'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number / bank reference (optional)' });
