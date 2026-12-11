@@ -318,3 +318,4 @@ main{overflow-x:hidden}
 
 .topwrap{display:block}.paybar{background:#fff3cd;color:#5a4300;border-bottom:2px solid #e0b100;padding:.55em .9em;font-size:.95em;cursor:pointer}.paybar b{color:#3a2c00}.paybar:active{background:#ffe9a0}
 .sugg{display:flex;flex-wrap:wrap;gap:.35em;align-items:center;margin:.3em 0}.sugg small{width:100%;color:var(--mut)}
+.scan-card input,.scan-card select{color:#111;background:#fff}.scan-card input::placeholder{color:#6b7a72;opacity:1}
