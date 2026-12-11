@@ -156,7 +156,9 @@ export function render() {
     if (!hit.length) return { msg: C.can('edit') ? 'Not in the system: ' + code + '. Fill in the name and price below, or pick an existing product.' : 'Not in the system: ' + code + '. Ask the owner to add it, or pick an existing product below.', unknown: true };
     search.value = code; showResults(); return hit.length + ' matches, choose from the list';
   };
-  search.addEventListener('input', () => { shown = 40; showResults(); });
+  // If drawing the results ever fails on this phone's data, say why on screen instead of showing nothing.
+  const safeResults = () => { try { showResults(); } catch (e) { console.error(e); results.replaceChildren(h('div', { class: 'empty' }, 'Search error: ' + (e && e.message) + ' (tell Dev3mmm)')); } };
+  search.addEventListener('input', () => { shown = 40; safeResults(); });
   search.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const hit = C.findProducts(search.value, 5);
@@ -419,7 +421,7 @@ export function receiptHtml(sale, balance) {
   return h('div', { class: 'receipt' },
     shop.logo ? h('div', { class: 'c' }, h('img', { src: shop.logo, alt: '', style: 'max-width:60%;max-height:80px' })) : null, h('h3', {}, shop.name), shop.phone ? h('div', { class: 'c' }, 'Tel ' + shop.phone) : null, shop.vatOn && shop.kraPin ? h('div', { class: 'c' }, 'PIN ' + shop.kraPin) : null,
     h('div', { class: 'c' }, h('b', {}, 'SALES RECEIPT')), h('div', { class: 'rl' }, h('span', {}, 'No: ' + sale.no), h('span', {}, dateStr(sale.ts) + ' ' + timeStr(sale.ts))), h('hr'),
-    sale.items.map((i) => [h('div', { class: 'rl' }, h('span', {}, i.name), h('span', {}, money(i.qty * i.price))), h('small', {}, i.qty + ' x ' + money(i.price)), (i.serial || i.warrantyUntil) ? h('small', {}, [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ')) : null]),
+    sale.items.map((i) => [h('div', { class: 'rl' }, h('span', {}, i.name), h('span', {}, money(i.qty * i.price))), h('small', {}, i.qty + ' x ' + money(i.price)), (i.serial || i.warrantyUntil) ? h('small', {}, [i.serial && 'Serial ' + i.serial, i.warrantyUntil && 'Warranty to ' + dateStr(i.warrantyUntil)].filter(Boolean).join(', ')) : null]).flat(),
     h('hr'),
     sale.discount ? h('div', { class: 'rl' }, h('span', {}, 'Discount'), h('span', {}, '-' + money(sale.discount))) : null,
     h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL'), h('span', {}, money(sale.total))),
