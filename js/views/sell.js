@@ -440,7 +440,7 @@ export async function doPrint(sale, balance) {
 // Share the receipt as a PDF through the phone's share sheet (WhatsApp, Telegram, SMS, email...). Browsers without it share the text.
 export async function shareReceipt(sale, balance) {
   const B = window.AndroidBridge;
-  if (B && B.shareReceiptPdf) { if (!B.shareReceiptPdf(JSON.stringify(C.receiptData(sale, balance)), 'receipt-' + sale.no)) toast('Could not make the PDF'); return; }
+  if (B && B.shareReceiptPdf) { if (!B.shareReceiptPdf(JSON.stringify({ ...C.receiptData(sale, balance), logo: C.S.shop.logo || '' }), 'receipt-' + sale.no)) toast('Could not make the PDF'); return; }
   const text = C.receiptText(sale, balance);
   if (navigator.share) { try { await navigator.share({ title: 'Receipt ' + sale.no, text }); } catch (e) { /* cancelled */ } return; }
   window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
