@@ -23,7 +23,7 @@ export function render(start) {
 }
 
 async function creditPanel() {
-  const ds = await C.debtors(); const total = ds.reduce((a, d) => a + d.balance, 0);
+  const ds = await C.debtors(); const total = ds.reduce((a, d) => a + d.balance, 0); const held = await C.depositors();
   const un = await C.unmatchedMpesa(48); const hints = [];
   for (const m of un) { const d = await C.debtorForMpesa(m); if (d) hints.push([m, d]); }
   const box = h('div', {},
@@ -31,8 +31,9 @@ async function creditPanel() {
       h('div', { class: 'row' },
         h('button', { class: 'btn sm', onclick: async () => { await C.creditPayment(d.id, m.amount, 'mpesa', m.code); await C.markMpesa(m.code, 'used', { debtor: d.id }); toast('Payment recorded'); box.parentNode.parentNode.refresh(); } }, 'Yes'),
         h('button', { class: 'btn ghost sm', onclick: async () => { await C.markMpesa(m.code, 'ignored'); box.parentNode.parentNode.refresh(); } }, 'No')))),
-    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => debtModal(box) }, '+ Add someone who owes you')),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => debtModal(box) }, '+ Add someone who owes you'), h('button', { class: 'btn ghost', onclick: () => depositModal(box) }, '+ Customer left money')),
     h('div', { class: 'statline' }, h('span', {}, ds.length + ' owing'), h('b', {}, 'Total owed ' + money(total))),
+    ...(held.length ? [h('div', { class: 'statline' }, h('b', {}, 'Money left with you (to use later)')), ...held.map((d) => h('div', { class: 'prow' }, h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone))), h('div', { class: 'pnum' }, h('b', { class: 'ok' }, money(d.held))), h('div', { class: 'pact' }, h('button', { class: 'btn sm ghost', onclick: () => depositModal(box, d) }, '+ Top up'), h('button', { class: 'btn sm ghost', onclick: () => story({ ...d, balance: -d.held }, box) }, 'Details'))))] : []),
     ds.length ? ds.map((d) => { const sch = C.creditSchedule(d); return h('div', { class: 'prow' },
       h('div', { class: 'pmain' }, h('b', {}, d.name || showPhone(d.phone)), h('small', {}, showPhone(d.phone) + ' · ' + sch.text + (d.by ? ' · given by ' + d.by : ''))),
       h('div', { class: 'pnum' }, h('b', { class: sch.overdue ? 'bad' : '' }, money(d.balance))),
@@ -49,6 +50,20 @@ async function creditPanel() {
   return box;
 }
 // Write down a debt by hand: old balances from before the till, or goods given on credit that were not rung up here.
+// A customer leaves money with the shop. It waits on their name until they take goods (use it at the till) or top up.
+async function depositModal(box, d0) {
+  const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }); const nm = inp({ placeholder: 'Name' });
+  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much they left' }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code (optional)' });
+  if (d0) { ph.value = showPhone(d0.phone); nm.value = d0.name || ''; }
+  const sugg = attachSuggest(ph, nm, await C.allCustomers());
+  const close = modal(d0 ? 'Top up ' + (d0.name || showPhone(d0.phone)) : 'Customer left money', h('div', {}, h('p', {}, 'The money waits on their name. When they take goods, tap "Use" at the till.'),
+    h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, field('Amount (KSh)', amt), field('Paid by', mode), field('Code', ref),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
+      if (!(num(amt.value) > 0)) throw new Error('Type how much they left');
+      const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); await C.addDeposit(c.id, amt.value, mode.value, ref.value.toUpperCase());
+      const b = await C.customerBalance(c.id); close(); toast(b < -0.5 ? (c.name || showPhone(c.phone)) + ' has ' + money(-b) + ' with you' : 'Saved. They still owe ' + money(b)); box.parentNode.parentNode.refresh();
+    } catch (e) { toast(e.message); } } }, 'Save'))));
+}
 async function debtModal(box, d0) {
   const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }); const nm = inp({ placeholder: 'Name' });
   const due = inp({ type: 'date' }); const took = inp({ type: 'date', value: isoDate(Date.now()) });
@@ -154,7 +169,7 @@ async function story(d, box) {
   if (pays.length) parts.push(h('div', { class: 'card' }, h('b', {}, 'Paid so far'), ...pays.map((p) => h('div', {}, row(dateStr(p.ts) + ' · ' + p.mode + (p.ref ? ' ' + p.ref : ''), '-' + money(p.amount)),
     h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this payment of ' + money(p.amount) + '? The debt comes back.', 'Remove'))) return; await C.voidCreditPayment(p.id); again(); } }, 'Remove'))))));
   parts.unshift(h('div', { class: 'row end' }, h('button', { class: 'btn sm', onclick: () => { close(); debtModal(box, d); } }, '+ Add debt')));
-  parts.push(h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL OWED'), h('span', {}, money(d.balance))));
+  parts.push(h('div', { class: 'rl tot' }, h('span', {}, d.balance < 0 ? 'HELD FOR THEM' : 'TOTAL OWED'), h('span', {}, money(Math.abs(d.balance)))));
   close = modal(d.name || showPhone(d.phone), h('div', {}, parts.length > 2 ? parts : [parts[0], h('div', { class: 'empty' }, 'Nothing recorded'), parts[parts.length - 1]]));
 }
 async function payModal(d, box) {

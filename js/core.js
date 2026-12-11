@@ -508,6 +508,13 @@ export async function creditPayment(cid, amount, mode, ref = '', forKey = '') {
   return left;
 }
 
+// A customer leaves money with us: it is a payment with nothing owed, so their balance goes below zero (we hold it for them). A later sale paid "from deposit" is put on their account and cancels it out.
+export async function depositHeld(cid) { return Math.max(0, -(await customerBalance(cid))); }
+export async function addDeposit(cid, amount, mode = 'cash', ref = '') { return creditPayment(cid, amount, mode, ref || 'Deposit'); }
+export async function depositors() {
+  const out = []; for (const c of await db.all('customers')) { const b = await customerBalance(c.id); if (b < -0.5) out.push({ ...c, held: -b }); }
+  return out.sort((a, b) => b.held - a.held);
+}
 // A payment recorded by mistake: keep the record but stop counting it (the debt comes back).
 export async function voidCreditPayment(id) {
   const p = await db.get('payments', id); if (!p) throw new Error('Payment not found');
@@ -520,7 +527,7 @@ export function cartTotals(items, discount = 0) {
   const disc = Math.min(num(discount), sub);
   return { sub, disc, total: sub - disc };
 }
-export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '', delivery = null }) {
+export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '', delivery = null, depositUsed = 0 }) {
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
@@ -535,6 +542,7 @@ export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = 
     no, rid: newRid(), ts: Date.now(), cashier: cashier === 'owner' || cashier === 'cashier' ? myName() : cashier, cashierId: myId(),
     items: items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost || 0, vat: i.vat || 'B', ...(i.mult && i.mult !== 1 ? { mult: i.mult } : {}), ...(i.serial ? { serial: String(i.serial).trim() } : {}), ...(i.warranty > 0 ? { warrantyUntil: Date.now() + Math.round(i.warranty * 30.4375 * 864e5) } : {}) })),
     ...(level === 'trade' ? { level } : {}), ...(orderRef ? { orderRef } : {}),
+    ...(depositUsed > 0 ? { depositUsed } : {}),
     sub: t.sub, discount: t.disc, total: t.total, pay: { cash: pay.cash || 0, mpesa: pay.mpesa || 0, card: pay.card || 0, cheque: pay.cheque || 0, bank: pay.bank || 0, credit: pay.credit || 0 },
     ...(Object.keys(payTo).length ? { payTo } : {}),
     ...(refs.cheque || refs.bank ? { refs: { cheque: String(refs.cheque || '').trim(), bank: String(refs.bank || '').trim() } } : {}),
@@ -866,6 +874,7 @@ export function creditText(c, balance, lines = []) {
 // Sent when a payment is recorded: what we got, which debt it cleared, and what is still owed.
 export function creditPaidText(c, amount, target, left, lines) {
   const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
+  if (left < -0.5) return 'Hello' + nm + ', this is ' + state.shop.name + '. We received your ' + ksh(amount) + ' as a deposit. You now have ' + ksh(-left) + ' with us to spend. Thank you!';
   const got = 'We received your ' + ksh(amount) + (target ? ' for ' + target.items + '' : '');
   if (left <= 0.5) return 'Hello' + nm + ', this is ' + state.shop.name + '. ' + got + '. Your account is now fully paid. Thank you!';
   return 'Hello' + nm + ', this is ' + state.shop.name + '. ' + got + '. Remaining ' + ksh(left) + (lines.length ? ': ' + debtList(lines) : '') + '. Thank you.';

@@ -292,7 +292,7 @@ export function render() {
     const credRow = h('div', { class: 'credrow', hidden: true }, h('b', {}, 'When will they pay?'), dChips, field('Or pick a date', promise), dateNote);
     const vals = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value) + num(f.cheque.value) + num(f.bank.value), credit: num(f.credit.value) });
     const raw = () => ({ cash: num(f.cash.value), mpesa: num(f.mpesa.value), card: num(f.card.value), cheque: num(f.cheque.value), bank: num(f.bank.value), credit: num(f.credit.value) });
-    let autoLater = false;
+    let autoLater = false; let depUsed = 0;
     const refresh = () => {
       // paid less than the total and the customer's phone is typed: the rest is saved as credit by itself
       const pp = vals(); const shortBy = tot.total - pp.cash - pp.mpesa - pp.card; const hasPhone = !!normPhone(phone.value);
@@ -302,7 +302,8 @@ export function render() {
       const v = vals(); const left = tot.total - v.cash - v.mpesa - v.card - v.credit;
       const change = v.cash > 0 && num(tender.value) > v.cash ? num(tender.value) - v.cash : 0;
       const who = cname.value.trim() || showPhone(normPhone(phone.value)) || 'this customer';
-      const note = later.checked && v.credit > 0 ? h('b', { class: 'ok' }, money(v.credit) + ' will be saved as credit for ' + who + '. They get reminder texts until it is paid.')
+      const note = later.checked && v.credit > 0 && depUsed ? h('b', { class: 'ok' }, money(v.credit) + ' comes from their deposit.')
+        : later.checked && v.credit > 0 ? h('b', { class: 'ok' }, money(v.credit) + ' will be saved as credit for ' + who + '. They get reminder texts until it is paid.')
         : Math.abs(left) < 0.5 ? h('b', { class: 'ok' }, 'Ready')
         : left > 0 ? h('b', { class: 'bad' }, 'Short by ' + money(left) + '. Type the customer phone below and the balance is saved as credit.')
         : h('b', { class: 'bad' }, 'Over by ' + money(Math.abs(left)));
@@ -371,6 +372,18 @@ export function render() {
     };
     addEventListener('mpesa-in', onMp);
 
+    // A customer who left money with us: one tap uses it, the rest is paid in cash.
+    const depBox = h('div', { class: 'hint', hidden: true });
+    const checkDep = async () => {
+      const c = normPhone(phone.value) ? await C.customerByPhone(phone.value) : null; const held = c ? await C.depositHeld(c.id) : 0;
+      if (held <= 0.5) { depBox.hidden = true; depUsed = 0; return; }
+      const use = Math.min(held, tot.total); depBox.hidden = false;
+      depBox.replaceChildren(h('b', {}, (c.name || showPhone(c.phone)) + ' has ' + money(held) + ' left with us. '), h('button', { type: 'button', class: 'chip hot', onclick: () => {
+        depUsed = use; later.checked = true; autoLater = false; f.cash.value = tot.total - use > 0.5 ? tot.total - use : ''; f.mpesa.value = ''; f.card.value = ''; refresh();
+        info.append(h('div', {}, tot.total - use > 0.5 ? 'Collect ' + money(tot.total - use) + ' more.' : 'Nothing more to collect.'));
+      } }, 'Use ' + money(use) + ' of it'));
+    };
+    phone.addEventListener('input', checkDep); setTimeout(checkDep, 0);
     const doSale = async (btn) => {
       const v = vals();
       if (v.credit > 0 && !normPhone(phone.value)) return toast('Credit needs the customer phone number');
@@ -380,10 +393,10 @@ export function render() {
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;
-        const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])), delivery: dlv.checked ? { address: dAddr.value, fee: dFee.value, feePaidBy: dBy.value } : null });
+        const { sale, low, customer: cust } = await C.makeSale({ level, orderRef, depositUsed: depUsed, items: cart.map((l) => ({ ...l })), discount, pay: raw(), customer, mpesaRef: ref.value.trim().toUpperCase(), cashier: C.S.role, refs: { cheque: chequeNo.value, bank: bankRef.value }, payTo: Object.fromEntries(Object.entries(pickTo).filter(([k]) => num(f[k].value) > 0).map(([k, el]) => [k, el.value])), delivery: dlv.checked ? { address: dAddr.value, fee: dFee.value, feePaidBy: dBy.value } : null });
         if (dlv.checked) { const ids = dRiders.filter((x) => x.c.checked).map((x) => x.r.id); if (ids.length) { try { await C.dispatchDelivery(sale, ids); toast(ids.length > 1 ? 'Job texted to ' + ids.length + ' riders, first YES gets it' : 'Rider texted the job', 4000); } catch (e) { toast('Sale saved, but the rider was not texted: ' + e.message, 5000); } } else toast('Delivery saved. Send it to a rider in More, Deliveries.', 4000); }
         if (mp.dataset.pick || ref.value.trim()) { const code = (mp.dataset.pick || ref.value.trim()).toUpperCase(); try { await C.markMpesa(code, 'used', { saleNo: sale.no }); } catch { /* typed code not in feed */ } }
-        if (v.credit > 0 && cust) await C.setPromise(cust.id, exactMs ? Date.now() + exactMs : promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null, !!exactMs);
+        if (v.credit > 0 && cust && !depUsed) await C.setPromise(cust.id, exactMs ? Date.now() + exactMs : promise.value ? new Date(promise.value + 'T09:00:00').getTime() : null, !!exactMs);
         const bal = cust ? await C.customerBalance(cust.id) : 0;
         if (cust && rcpt.checked) { await C.queueSms(cust.phone, C.receiptText(sale, bal), 'receipt', { saleNo: sale.no }); C.flushOutbox(); }
         cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; pendingCustomer = null; custRec = null; close(); drawCust(); drawCart(); search.value = ''; loadFrequent();
@@ -396,6 +409,7 @@ export function render() {
     const go = h('button', { class: 'btn big-btn', onclick: (e) => doSale(e.target) }, t('Complete sale'));
     const close = modal('Pay ' + money(tot.total), h('div', { class: 'pay' },
       h('label', { class: 'chk later' }, later, h('span', {}, 'Customer is taking the goods on credit, or did not pay in full')),
+      depBox,
       h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((m) => m === 'credit' || on(m)).map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + C.payName(m).replace('Bank transfer', 'bank')))),
       h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), on('card') ? field(t('Card'), f.card) : null, on('cheque') ? field('Cheque', f.cheque) : null, on('bank') ? field('Bank transfer', f.bank) : null, field(t('Credit (pay later)'), f.credit)),
       on('cheque') ? field('Cheque number', chequeNo) : null, on('bank') ? field('Bank reference', bankRef) : null,
@@ -435,7 +449,7 @@ export function receiptHtml(sale, balance) {
     sale.pay.card ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Card'), h('span', {}, money(sale.pay.card))) : null,
     sale.pay.cheque ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Cheque' + (sale.refs && sale.refs.cheque ? ' ' + sale.refs.cheque : '')), h('span', {}, money(sale.pay.cheque))) : null,
     sale.pay.bank ? h('div', { class: 'rl' }, h('span', {}, 'Paid by Bank transfer' + (sale.refs && sale.refs.bank ? ' ' + sale.refs.bank : '')), h('span', {}, money(sale.pay.bank))) : null,
-    sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
+    sale.pay.credit ? h('div', { class: 'rl' }, h('span', {}, sale.depositUsed ? 'Paid from deposit' : 'On credit'), h('span', {}, money(sale.pay.credit))) : null,
     shop.vatOn ? C.receiptData(sale).vat.map(([k, v]) => h('div', { class: 'rl' }, h('span', {}, k), h('span', {}, v))) : null,
     balance > 0 ? h('div', { class: 'rl' }, h('span', {}, 'Your balance'), h('span', {}, money(balance))) : null,
     h('hr'), h('div', { class: 'c' }, shop.footer || 'Thank you.'), C.receiptUrl(sale) ? h('div', { class: 'c' }, h('small', {}, C.receiptUrl(sale))) : null);
