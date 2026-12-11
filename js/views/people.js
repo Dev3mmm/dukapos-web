@@ -4,6 +4,7 @@ import * as db from '../db.js';
 import { h, add, money, num, toast, dateStr, timeStr, showPhone, normPhone, isoDate, canPickContact, pickPhoneContact } from '../util.js';
 import { modal, field, inp, sel, subtabs, confirmBox, productSelect, contactBtn } from '../ui.js';
 import { supplierForm } from './suppliers.js';
+import { itemList } from './linelist.js';
 import { cameraPhoto } from '../photo.js';
 import { quotesPanel } from './quotes.js';
 import { explainPayment } from './explain.js';
@@ -50,7 +51,8 @@ async function creditPanel() {
 // Write down a debt by hand: old balances from before the till, or goods given on credit that were not rung up here.
 async function debtModal(box, d0) {
   const ph = inp({ type: 'tel', inputmode: 'tel', placeholder: '07xx xxx xxx' }); const nm = inp({ placeholder: 'Name' });
-  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much they owe' }); const note = inp({ placeholder: 'What for, e.g. 2 brake pads, old balance' }); const due = inp({ type: 'date' });
+  const due = inp({ type: 'date' }); const took = inp({ type: 'date', value: isoDate(Date.now()) });
+  const items = itemList(); const takeStock = h('input', { type: 'checkbox' });
   const sugg = attachSuggest(ph, nm, await C.allCustomers());
   if (d0) { ph.value = showPhone(d0.phone); nm.value = d0.name || ''; }
   // Auto-match: a number or name already saved fills the other field and shows what they owe now, so the new amount adds to it.
@@ -68,9 +70,12 @@ async function debtModal(box, d0) {
   const close = modal(d0 ? 'Add more debt for ' + (d0.name || showPhone(d0.phone)) : 'Someone owes you', h('div', {},
     h('div', { class: 'row' }, canPickContact() ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickPhoneContact((n, no) => { ph.value = no; nm.value = n || nm.value; }) }, 'From phone contacts') : null, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => pickCustomer((c) => { ph.value = showPhone(c.phone); nm.value = c.name || ''; }) }, 'Search saved customers')),
     h('div', { class: 'grid2' }, field(t('Phone'), ph), field(t('Name'), nm)), sugg, match,
-    field('Amount they owe (KSh)', amt), field('For (optional)', note), field('They will pay on (optional)', due),
+    field('Date they took it', took), h('b', {}, 'What they took (add each item with its price)'), items.el, h('label', { class: 'chk' }, takeStock, h('span', {}, 'Leaving the shop today: take them out of stock (the date above is then today)')), field('They will pay on (optional)', due),
     h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try {
-      const c = await C.upsertCustomer({ phone: ph.value, name: nm.value }); await C.addOpeningDebt(c.id, amt.value, note.value);
+      const ls = items.lines(); if (!ls.length) throw new Error('Add at least one item with a price');
+      const c = await C.upsertCustomer({ phone: ph.value, name: nm.value });
+      if (takeStock.checked) await C.makeSale({ items: ls.map((l) => ({ ...l, qty: num(l.qty), price: num(l.price) })), pay: { credit: items.total() }, customer: { phone: c.phone, name: c.name } });
+      else for (const l of ls) await C.addOpeningDebt(c.id, num(l.qty) * num(l.price), l.name + (num(l.qty) !== 1 ? ' x' + num(l.qty) : ''), took.value ? new Date(took.value + 'T12:00:00').getTime() : 0);
       if (due.value) await C.setPromise(c.id, new Date(due.value + 'T09:00:00').getTime());
       close(); toast('Saved. ' + (c.name || showPhone(c.phone)) + ' now owes ' + money(await C.customerBalance(c.id))); box.parentNode.parentNode.refresh();
     } catch (e) { toast(e.message); } } }, 'Save'))));
@@ -98,10 +103,10 @@ async function owePanel() {
 const refreshOwe = (box) => box.parentNode.parentNode.refresh();
 function billModal(s0, box) {
   const who = sel([['', 'Choose who you owe...'], ...C.S.suppliers.map((x) => [x.id, x.name])], s0 ? s0.id : '');
-  const amt = inp({ type: 'number', inputmode: 'decimal', placeholder: 'How much' }); const note = inp({ placeholder: 'What it is for, e.g. brake pads, invoice 123' }); const due = inp({ type: 'date' });
+  const items = itemList({ useCost: true }); const due = inp({ type: 'date' });
   const close = modal('Record what you owe', h('div', {}, field('Who', who), h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => supplierForm(null, (sv) => { who.append(h('option', { value: sv.id }, sv.name)); who.value = sv.id; }) }, '+ New person or supplier')),
-    field('Amount (KSh)', amt), field('For', note), field('Pay by (optional)', due),
-    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { if (!who.value) throw new Error('Choose who you owe'); await C.addLedgerEntry(who.value, { kind: 'bill', amount: amt.value, note: note.value, due: due.value ? new Date(due.value + 'T09:00:00').getTime() : null }); close(); toast('Saved'); refreshOwe(box); } catch (e) { toast(e.message); } } }, 'Save'))));
+    h('b', {}, 'What you owe (add each item with its price)'), items.el, field('Pay by (optional)', due),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { if (!who.value) throw new Error('Choose who you owe'); const ls = items.lines(); if (!ls.length) throw new Error('Add at least one item with a price'); for (const l of ls) await C.addLedgerEntry(who.value, { kind: 'bill', amount: num(l.qty) * num(l.price), note: l.name + (num(l.qty) !== 1 ? ' x' + num(l.qty) : ''), due: due.value ? new Date(due.value + 'T09:00:00').getTime() : null }); close(); toast('Saved'); refreshOwe(box); } catch (e) { toast(e.message); } } }, 'Save'))));
 }
 function payOweModal(s, box) {
   const b = C.owedTo(s); const amt = inp({ type: 'number', inputmode: 'decimal', value: b }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['bank', 'Bank transfer'], ['cheque', 'Cheque']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number (optional)' });
@@ -124,30 +129,33 @@ function oweStory(s, box) {
   close = modal(s.name, body, { onClose: () => refreshOwe(box) }); draw();
 }
 
-// The debt as a statement, like an invoice: each thing owed (product, qty x price, total), the money paid, and what is left.
+// The debt as a statement, like the shop notebook: who took what, on which date, the price, and a tick when it is paid or returned.
 async function story(d, box) {
-  const sales = (await db.byIndex('sales', 'customerId', d.id)).filter((x) => !x.voided && (x.pay.credit || 0) > 0).sort((x, y) => x.ts - y.ts);
-  const cu = await db.get('customers', d.id); const opening = ((cu && cu.opening) || []).slice().sort((x, y) => x.ts - y.ts);
+  const sales = (await db.byIndex('sales', 'customerId', d.id)).filter((x) => !x.voided && (x.pay.credit || 0) > 0);
+  const cu = await db.get('customers', d.id); const opening = ((cu && cu.opening) || []);
   const pays = (await db.byIndex('payments', 'customerId', d.id)).filter((x) => !x.voided).sort((x, y) => x.ts - y.ts);
+  const open = new Map((await C.creditLines(d.id)).map((l) => [l.key, l.owed]));
   let close; const again = () => { close(); box.parentNode.parentNode.refresh(); };
   const row = (l, r, cls = '', sub = '') => h('div', { class: 'rl ' + cls }, h('span', {}, l, sub ? h('small', { style: 'display:block' }, sub) : null), h('span', {}, r));
-  const parts = [];
-  for (const o of opening) parts.push(h('div', { class: 'card' }, h('small', {}, dateStr(o.ts)), row(o.note || 'Earlier balance', money(o.amount), 'tot'),
-    h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost', onclick: () => editDebtModal(d, { ts: o.ts, amount: o.amount, text: o.note || '' }, again) }, 'Edit'), h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove ' + (o.note || 'this debt') + ' ' + money(o.amount) + '?', 'Remove'))) return; await C.removeOpeningDebt(d.id, o.ts); again(); } }, 'Remove'))));
+  const payBtn = (key, amount, label) => open.has(key) ? h('button', { class: 'btn sm', onclick: async () => { await C.creditPayment(d.id, open.get(key), 'cash', '', key); again(); } }, 'Mark paid') : h('span', { class: 'tag used' }, 'Paid');
+  const cards = [];
+  for (const o of opening) cards.push({ ts: o.ts, el: h('div', { class: 'card' }, row(o.note || 'Earlier balance', money(o.amount), 'tot', dateStr(o.ts)),
+    h('div', { class: 'row end' }, payBtn('o:' + o.ts), h('button', { class: 'btn sm ghost', onclick: () => editDebtModal(d, { ts: o.ts, amount: o.amount, text: o.note || '' }, again) }, 'Edit'), h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Returned or wrong? Remove ' + (o.note || 'this debt') + ' ' + money(o.amount) + ' from what they owe?', 'Remove'))) return; await C.removeOpeningDebt(d.id, o.ts); again(); } }, 'Returned / remove'))) });
   for (const x of sales) {
     const paidNow = x.total - x.pay.credit;
-    parts.push(h('div', { class: 'card' }, h('small', {}, dateStr(x.ts) + ' · ' + x.no),
+    cards.push({ ts: x.ts, el: h('div', { class: 'card' }, h('small', {}, dateStr(x.ts) + ' · ' + x.no),
       ...x.items.map((i) => row(i.name, money(i.qty * i.price), '', i.qty + ' x ' + money(i.price))),
       x.discount ? row('Discount', '-' + money(x.discount)) : null,
       paidNow > 0.5 ? row('Paid at the till', '-' + money(paidNow)) : null,
       row('Owed', money(x.pay.credit), 'tot'),
-      h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost', onclick: async () => { (await import('./more.js')).editSaleModal(x, again); } }, 'Fix price'))));
+      h('div', { class: 'row end' }, payBtn('s:' + x.id), h('button', { class: 'btn sm ghost', onclick: async () => { (await import('./more.js')).editSaleModal(x, again); } }, 'Fix price'))) });
   }
+  const parts = cards.sort((x, y) => x.ts - y.ts).map((c) => c.el);
   if (pays.length) parts.push(h('div', { class: 'card' }, h('b', {}, 'Paid so far'), ...pays.map((p) => h('div', {}, row(dateStr(p.ts) + ' · ' + p.mode + (p.ref ? ' ' + p.ref : ''), '-' + money(p.amount)),
     h('div', { class: 'row end' }, h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!(await confirmBox('Remove this payment of ' + money(p.amount) + '? The debt comes back.', 'Remove'))) return; await C.voidCreditPayment(p.id); again(); } }, 'Remove'))))));
   parts.unshift(h('div', { class: 'row end' }, h('button', { class: 'btn sm', onclick: () => { close(); debtModal(box, d); } }, '+ Add debt')));
   parts.push(h('div', { class: 'rl tot' }, h('span', {}, 'TOTAL OWED'), h('span', {}, money(d.balance))));
-  close = modal(d.name || showPhone(d.phone), h('div', {}, parts.length > 2 ? parts : [parts[0], h('div', { class: 'empty' }, 'Nothing recorded')]));
+  close = modal(d.name || showPhone(d.phone), h('div', {}, parts.length > 2 ? parts : [parts[0], h('div', { class: 'empty' }, 'Nothing recorded'), parts[parts.length - 1]]));
 }
 async function payModal(d, box) {
   const amt = inp({ type: 'number', inputmode: 'decimal', value: d.balance }); const mode = sel([['cash', t('Cash')], ['mpesa', 'M-Pesa'], ['card', t('Card')], ['cheque', 'Cheque'], ['bank', 'Bank transfer']], 'cash'); const ref = inp({ placeholder: 'M-Pesa code / cheque number / bank reference (optional)' });

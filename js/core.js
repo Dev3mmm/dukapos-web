@@ -449,10 +449,11 @@ export async function setSpecialPrice(cid, pid, price) {
   await db.put('customers', c); return c;
 }
 // Money someone already owed before the till was used, or a debt written down by hand. Lives on the customer as opening[].
-export async function addOpeningDebt(cid, amount, note = '') {
+export async function addOpeningDebt(cid, amount, note = '', ts = 0) {
   amount = num(amount); if (amount <= 0) throw new Error('Type how much they owe');
   const owedBefore = await customerBalance(cid);
-  const c = await db.get('customers', cid); c.opening = [...(c.opening || []), { ts: Date.now(), amount, note: String(note || '').trim() }];
+  const c = await db.get('customers', cid); let at = num(ts) > 0 ? num(ts) : Date.now(); while ((c.opening || []).some((x) => x.ts === at)) at++;
+  c.opening = [...(c.opening || []), { ts: at, amount, note: String(note || '').trim() }];
   if (owedBefore <= 0.5 || !c.creditAt) { c.creditAt = Date.now(); c.lastNag = 0; c.nagCount = 0; c.promise = null; if (c.stoppedBy !== 'customer') { c.remindersOff = false; c.stoppedBy = ''; } }
   await db.put('customers', c); return c;
 }
@@ -495,10 +496,15 @@ export async function setPromise(cid, ts, exact = false) {
 export async function creditPayment(cid, amount, mode, ref = '', forKey = '') {
   amount = num(amount); if (amount <= 0) throw new Error('Amount must be above 0');
   const bal = await customerBalance(cid);
+  const before = forKey ? await creditLines(cid) : [];
   await db.put('payments', { customerId: cid, ts: Date.now(), amount, mode, ref, ...(forKey ? { forKey } : {}) });
   const c = await db.get('customers', cid);
   const left = bal - amount;
   if (left <= 0.5) { c.promise = null; await db.put('customers', c); }
+  // Tell them what was received and what is still owed (not if they asked us to stop texting).
+  if (c.phone && !c.optOutCredit) {
+    try { await queueSms(c.phone, creditPaidText(c, amount, before.find((l) => l.key === forKey), left, await creditLines(cid)), 'credit', { customerId: cid }); flushOutbox(); } catch (e) { console.warn(e); }
+  }
   return left;
 }
 
@@ -845,14 +851,24 @@ export async function creditLines(cid) {
   }
   return out;
 }
+// "item (date) KSh owed" for each open debt, so the customer sees exactly what the total is made of.
+const debtList = (lines, max = 8) => {
+  const sh = (ts) => new Date(ts).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
+  return lines.slice(0, max).map((l) => l.items + ' (' + sh(l.ts) + ') ' + ksh(l.owed)).join('; ') + (lines.length > max ? '; and ' + (lines.length - max) + ' more' : '');
+};
 export function creditText(c, balance, lines = []) {
   const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
-  const sh = (ts) => new Date(ts).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' });
-  const last = lines.slice(0, 5);
-  const detail = last.length ? ' ' + last.map((l) => l.items + ' (KSh ' + l.total + ', ' + sh(l.ts) + '): paid KSh ' + Math.round(l.paid) + ', balance KSh ' + Math.round(l.owed)).join('; ') + (lines.length > 5 ? ' and ' + (lines.length - 5) + ' more' : '') + '.' : '';
+  const detail = lines.length ? ' You owe: ' + debtList(lines) + '.' : '';
   const due = c.promise && !c.promiseExact ? ' You promised to pay on ' + dateStr(c.promise) + '.' : '';
   const how = payInfoText() ? ' Please pay ' + payInfoText() + '.' : ' Please pay by M-Pesa or visit us.';
   return 'Hello' + nm + ', this is ' + state.shop.name + '.' + detail + ' Total owed ' + ksh(balance) + '.' + due + how + ' Reply STOP to stop these reminders.';
+}
+// Sent when a payment is recorded: what we got, which debt it cleared, and what is still owed.
+export function creditPaidText(c, amount, target, left, lines) {
+  const nm = c.name ? ' ' + c.name.split(' ')[0] : '';
+  const got = 'We received your ' + ksh(amount) + (target ? ' for ' + target.items + '' : '');
+  if (left <= 0.5) return 'Hello' + nm + ', this is ' + state.shop.name + '. ' + got + '. Your account is now fully paid. Thank you!';
+  return 'Hello' + nm + ', this is ' + state.shop.name + '. ' + got + '. Remaining ' + ksh(left) + (lines.length ? ': ' + debtList(lines) : '') + '. Thank you.';
 }
 export async function sendCreditReminder(c) {
   const bal = c.balance !== undefined ? c.balance : await customerBalance(c.id);
