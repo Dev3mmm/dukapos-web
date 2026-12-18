@@ -125,8 +125,8 @@ async function syncTarget(base, key, holder) {
   let touched = false;
   for (let round = 0; round < 120; round++) {
     const changes = await dirtyChanges(holder.kind);
-    const since = Math.max(0, (holder.cursor || 0) - 3000);
-    const j = await callAt(base, '/sync', { since, changes: changes.map((c) => ({ store: c.store, id: c.id, updatedAt: c.updatedAt, data: { ...c.data, _dirty: 0, _sent: undefined } })) }, key);
+    const since = Math.max(0, holder.cursor || 0); // v:2 = exact cursor, no overlap (the hub and cloud stamp srv strictly increasing)
+    const j = await callAt(base, '/sync', { v: 2, since, changes: changes.map((c) => ({ store: c.store, id: c.id, updatedAt: c.updatedAt, data: { ...c.data, _dirty: 0, _sent: undefined } })) }, key);
     for (const c of changes) {
       const cur = await db.get(c.store, c.id);
       if (cur && cur.updatedAt === c.updatedAt) { cur._sent = { ...(cur._sent || {}), [holder.kind]: c.updatedAt }; await db.putRaw(c.store, markSent(cur)); }
