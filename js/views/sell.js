@@ -390,6 +390,23 @@ export function render() {
       if (phone.value && !normPhone(phone.value)) return toast('Phone number looks wrong');
       if (dlv.checked && !normPhone(phone.value)) return toast('A delivery needs the customer phone number (the rider calls them)');
       if (dlv.checked && !dAddr.value.trim()) return toast('Type where the goods must be delivered');
+      // The seller typed an M-Pesa amount but did not pick the money that came in: ask, so the code is attached to this sale.
+      if (v.mpesa > 0 && !ref.value.trim() && !mp.dataset.pick) {
+        const lately = (await C.unmatchedMpesa()).filter((m) => m.channel !== 'bank');
+        const exact = lately.filter((m) => Math.abs(m.amount - v.mpesa) < 0.5 || Math.abs(m.amount - tot.total) < 0.5);
+        const list = (exact.length ? exact : lately).slice(0, 3);
+        if (list.length) {
+          const pick = await new Promise((res) => {
+            let done = false; const fin = (x) => { if (!done) { done = true; close(); res(x); } };
+            const close = modal('Did this money come in for this sale?', h('div', {},
+              h('p', {}, exact.length ? 'You are charging ' + money(v.mpesa) + ' by M-Pesa. This payment just came in:' : 'No received payment is ' + money(v.mpesa) + '. The latest ones are below. Is one of them for this sale?'),
+              ...list.map((m) => h('div', { class: 'card' }, h('b', {}, money(m.amount) + (m.name ? ' from ' + m.name : '')), h('div', {}, m.code + ' · ' + timeStr(m.ts)),
+                h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => fin(m) }, 'Yes, this one')))),
+              h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => fin(false) }, 'No, none of these'))), { onClose: () => fin(false) });
+          });
+          if (pick) { ref.value = pick.code; mp.dataset.pick = pick.code; if (pick.phone && !phone.value) phone.value = showPhone(pick.phone); if (pick.name && !cname.value) cname.value = pick.name; }
+        }
+      }
       btn.disabled = true;
       try {
         const customer = normPhone(phone.value) ? { phone: phone.value, name: cname.value, receipts: rcpt.checked, offers: offers.checked } : null;

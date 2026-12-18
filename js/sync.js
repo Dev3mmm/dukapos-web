@@ -165,6 +165,11 @@ const installedVer = () => { try { return window.AndroidBridge && window.Android
 export async function syncNow(force = false) {
   const cloud = !!(state.cfg && state.cfg.key), hub = !!(state.hub && state.hub.url);
   if ((!cloud && !hub) || state.running) return false;
+  // One-time repair: before 1.0.122 a record pulled from the hub was marked "already on the cloud", so some never got there. Send everything once; the cloud ignores what it already has.
+  if (cloud && !(await db.getSetting('cloudResend1', false))) {
+    for (const st of SYNC_STORES) for (const r of await db.all(st)) { if (r._sent && r._sent.cloud === r.updatedAt) { const { cloud: _c, ...rest } = r._sent; await db.putRaw(st, { ...r, _sent: rest, _dirty: 1 }); } }
+    await db.setSetting('cloudResend1', true);
+  }
   state.running = true; state.error = ''; state.hubError = ''; emit();
   let touched = false;
   if (hub) {
