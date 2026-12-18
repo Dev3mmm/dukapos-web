@@ -134,7 +134,7 @@ async function syncTarget(base, key, holder) {
     for (const r of j.changes) {
       if (!SYNC_STORES.includes(r.store)) continue;
       const cur = await db.get(r.store, r.id);
-      if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, { ...r.data, id: r.id, updatedAt: r.updatedAt, _dirty: 0, _sent: { cloud: r.updatedAt, hub: r.updatedAt } }); touched = true; if (r.store === 'config') await C.applyConfig(r.data); if (r.store === 'photos') await db.setSetting('onlineFp', ''); }
+      if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, markSent({ ...r.data, id: r.id, updatedAt: r.updatedAt, _sent: { [holder.kind]: r.updatedAt } })); touched = true; if (r.store === 'config') await C.applyConfig(r.data); if (r.store === 'photos') await db.setSetting('onlineFp', ''); }
     }
     holder.cursor = j.cursor; if (j.expires) holder.expires = j.expires;
     if (holder.kind === 'cloud') await save(); // keep the cursor now: a restart must not re-pull the whole shop
@@ -147,6 +147,20 @@ function markSent(rec) {
   const need = [state.cfg && state.cfg.key ? 'cloud' : null, state.hub && state.hub.url ? 'hub' : null].filter(Boolean);
   rec._dirty = need.every((k) => rec._sent && rec._sent[k] === rec.updatedAt) ? 0 : 1; return rec;
 }
+
+// Tells the cloud what this phone holds (counts only, no shop data) so a shop that looks short online can be diagnosed from the server.
+async function reportDiag() {
+  if (!(state.cfg && state.cfg.key) || !navigator.onLine) return;
+  const last = await db.getSetting('diagAt', 0); if (Date.now() - last < 10 * 60e3) return;
+  try {
+    const prods = await db.all('products'); let dirtyCloud = 0, dirtyHub = 0, active = 0;
+    for (const r of prods) { if (!r.deleted && !r.purged) active++; if (r._dirty) { if (!(r._sent && r._sent.cloud === r.updatedAt)) dirtyCloud++; if (!(r._sent && r._sent.hub === r.updatedAt)) dirtyHub++; } }
+    await call('/diag', { dev: await db.getSetting('devId', '') || await (async () => { const d = Math.random().toString(36).slice(2, 8); await db.setSetting('devId', d); return d; })(), at: Date.now(), version: installedVer(), products: prods.length, active, dirtyCloud, dirtyHub,
+      skipped: skippedList.slice(0, 5), hub: !!(state.hub && state.hub.url), hubCursor: state.hub && state.hub.cursor || 0, cloudCursor: state.cfg.cursor || 0, error: state.error, hubError: state.hubError }, state.cfg.key);
+    await db.setSetting('diagAt', Date.now());
+  } catch { /* next time */ }
+}
+const installedVer = () => { try { return window.AndroidBridge && window.AndroidBridge.version ? window.AndroidBridge.version() : 'web'; } catch { return 'web'; } };
 
 export async function syncNow(force = false) {
   const cloud = !!(state.cfg && state.cfg.key), hub = !!(state.hub && state.hub.url);
@@ -166,6 +180,7 @@ export async function syncNow(force = false) {
     }
   } else if (cloud) state.error = 'Offline';
   if (touched) { await C.recomputeStock(); await C.loadWaiters(); await C.loadStaff(); await C.loadMethods(); }
+  await reportDiag();
   try { await C.relayStatus(); await C.processRelay(); } catch { /* next round */ }
   state.running = false; emit();
   return touched;
