@@ -118,6 +118,8 @@ export async function onlinePanel() {
       ws.lastError ? h('p', { class: 'bad' }, 'Last problem: ' + ws.lastError) : null,
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await call('/site/sync'); toast('Website updated: ' + (r.pushed || 0) + ' parts sent, ' + (r.orders || 0) + ' new orders'); } catch (er) { toast(er.message, 4500); } redraw(); } }, 'Sync the website now'))));
   }
+  // A shop that has its own website does not need the separate DukaPOS shop page: its numbers below come from the website.
+  if (ws && ws.linked) { const own = [...box.querySelectorAll('.card')].find((c) => c.querySelector('h4') && c.querySelector('h4').textContent === 'Your online shop'); if (own) own.remove(); }
   const st = (await db.getSetting('shopStats', {})) || {}; const tot = buzzTotals(st);
   add(box, h('div', { class: 'card' }, h('h4', {}, 'How your shop is doing (last 7 days)'),
     st.at ? h('div', {}, h('div', { class: 'statline' }, h('span', {}, st.visits + ' visit' + (st.visits === 1 ? '' : 's')), h('span', {}, tot.view + ' product views'), h('span', {}, tot.cart + ' added to cart'), h('span', {}, tot.wa + ' WhatsApp taps')),

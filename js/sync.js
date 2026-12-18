@@ -5,11 +5,10 @@ import * as db from './db.js';
 import * as C from './core.js';
 
 export const SYNC_STORES = ['products', 'sales', 'customers', 'payments', 'expenses', 'stockMoves', 'waitlist', 'mpesa', 'suppliers', 'staff', 'messages', 'config', 'paymethods', 'smsq', 'photos', 'quotes', 'audit'];
-// When the till is opened from the shop's own address (https://their-domain/app/) the cloud is that same address.
+// The cloud is always the DukaPOS cloud address. A shop's own website (e.g. a Vercel site that only forwards /app/ to the till) does not serve the sync API itself, so
+// the till must never assume the address it was opened from is the cloud.
 const CLOUD = 'https://dukapos-sync.mtandaokonnect.workers.dev';
-// The Android app also serves the till under /app/ from its own fake address (appassets.androidplatform.net): that is NOT the cloud.
-const onCloud = location.protocol === 'https:' && location.pathname.startsWith('/app/') && !/androidplatform\.net$/.test(location.hostname);
-export const DEFAULT_URL = onCloud ? location.origin : CLOUD;
+export const DEFAULT_URL = CLOUD;
 const state = { cfg: null, hub: null, hubError: '', hubLast: 0, running: false, last: 0, error: '', timer: null, listeners: [] };
 export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked: !!(state.hub && state.hub.url), anyLinked: !!((state.cfg && state.cfg.key) || (state.hub && state.hub.url)), hubError: state.hubError, hubLast: state.hubLast, hubUrl: state.hub && state.hub.url, last: state.last, error: state.error, running: state.running, expires: state.cfg && state.cfg.expires, name: state.cfg && state.cfg.name });
 export const onStatus = (fn) => state.listeners.push(fn);
