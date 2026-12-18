@@ -15,10 +15,14 @@ export const status = () => ({ linked: !!(state.cfg && state.cfg.key), hubLinked
 export const onStatus = (fn) => state.listeners.push(fn);
 const emit = () => state.listeners.forEach((f) => { try { f(status()); } catch { /* ignore */ } });
 
+// The plan end date is the licence: the till can sell while it is in the future.
+async function noteLicense() { try { if (state.cfg && state.cfg.expires) await C.setLicense(state.cfg.expires); } catch { /* next time */ } }
+
 export async function load() {
   state.cfg = await db.getSetting('cloud', null);
   state.hub = await db.getSetting('hub', null); state.dom = await db.getSetting('domainInfo', null);
   if (state.cfg && state.cfg.last) state.last = state.cfg.last;
+  await noteLicense();
   return state.cfg;
 }
 async function save() { await db.setSetting('cloud', { ...state.cfg, last: state.last }); }
@@ -70,7 +74,7 @@ export async function leaveHub() { state.hub = null; await db.setSetting('hub', 
 export async function activate(serverUrl, code, name) {
   state.cfg = { url: serverUrl || DEFAULT_URL };
   const j = await call('/activate', { code, name });
-  state.cfg = { url: serverUrl || DEFAULT_URL, key: j.key, expires: j.expires, name, cursor: 0 };
+  state.cfg = { url: serverUrl || DEFAULT_URL, key: j.key, expires: j.expires, name, cursor: 0 }; await noteLicense();
   await save(); emit(); await syncNow(true); start(); return j;
 }
 // Another till or the owner's phone joins the same shop with the key shown on the first device.
@@ -79,10 +83,10 @@ export async function link(serverUrl, key) {
   const r = await fetch(url().replace(/\/$/, '') + '/status', { method: 'POST', headers: { authorization: 'Bearer ' + key.trim(), 'content-type': 'application/json' }, body: '{}' });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { state.cfg = null; throw new Error(j.error === 'bad key' ? 'That key is not right' : j.error || 'Could not connect'); }
-  state.cfg.expires = j.expires; state.cfg.name = j.name;
+  state.cfg.expires = j.expires; state.cfg.name = j.name; await noteLicense();
   await save(); emit(); await syncNow(true); start();
 }
-export async function renew(code) { const j = await call('/renew', { code }, state.cfg.key); state.cfg.expires = j.expires; await save(); emit(); return j; }
+export async function renew(code) { const j = await call('/renew', { code }, state.cfg.key); state.cfg.expires = j.expires; await save(); await noteLicense(); emit(); return j; }
 export async function unlink() { state.cfg = null; await db.setSetting('cloud', null); state.last = 0; emit(); }
 export const shopKey = () => (state.cfg && state.cfg.key) || '';
 export const api = (path, body) => call(path, body, state.cfg.key);
@@ -136,7 +140,7 @@ async function syncTarget(base, key, holder) {
       const cur = await db.get(r.store, r.id);
       if (!cur || r.updatedAt > cur.updatedAt) { await db.putRaw(r.store, markSent({ ...r.data, id: r.id, updatedAt: r.updatedAt, _sent: { [holder.kind]: r.updatedAt } })); touched = true; if (r.store === 'config') await C.applyConfig(r.data); if (r.store === 'photos') await db.setSetting('onlineFp', ''); }
     }
-    holder.cursor = j.cursor; if (j.expires) holder.expires = j.expires;
+    holder.cursor = j.cursor; if (j.expires) { holder.expires = j.expires; if (holder.kind === 'cloud') await noteLicense(); }
     if (holder.kind === 'cloud') await save(); // keep the cursor now: a restart must not re-pull the whole shop
     if (!j.more && !changes.more) break;
   }
@@ -183,6 +187,7 @@ export async function syncNow(force = false) {
       if (await syncTarget(url(), state.cfg.key, Object.assign(state.cfg, { kind: 'cloud' }))) touched = true;
       await flushCatalog(); state.last = Date.now(); await save();
     } catch (e) {
+      if (e.status === 402 && e.body && e.body.expires) { state.cfg.expires = e.body.expires; await noteLicense(); }
       state.error = e.status === 402 ? 'Cloud plan expired. The till still works offline.' : e.status === 401 ? 'Shop key no longer valid' : navigator.onLine ? 'Sync problem: ' + e.message : 'Offline';
     }
   } else if (cloud) state.error = 'Offline';

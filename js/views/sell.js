@@ -26,6 +26,15 @@ export function loadOrder(o) {
   discount = 0; pendingCustomer = { phone: o.phone, name: o.name }; orderRef = o.id;
 }
 
+// Stock can always be added; selling starts when the shop has paid for a licence (a cloud or e-commerce plan).
+function needLicence() {
+  const close = modal('Licence needed to sell', h('div', {},
+    h('p', {}, 'You can add and manage your stock for free. To sell and record sales, the shop needs a licence.'),
+    h('p', {}, 'Already paid? Type your activation code in Settings.'),
+    h('div', { class: 'row end' },
+      h('button', { class: 'btn', onclick: () => { close(); gotoSettings('cloud-card'); } }, 'Enter activation code'),
+      h('a', { class: 'btn ghost', href: 'https://wa.me/254748440645?text=' + encodeURIComponent('Hello, I want a DukaPOS licence for my shop.'), target: '_blank', rel: 'noopener' }, 'Ask us on WhatsApp'))));
+}
 export function render() {
   const root = h('div', { class: 'sell' });
   const search = inp({ id: 'q', class: 'search', placeholder: 'Scan or type name / barcode / last digits', enterkeyhint: 'search' });
@@ -255,11 +264,12 @@ export function render() {
         h('button', { class: 'link', onclick: () => customItem() }, t('+ custom item')),
         cart.length ? h('button', { class: 'link red', onclick: () => { cart = []; discount = 0; level = 'retail'; fromQuote = null; orderRef = ''; custRec = null; pendingCustomer = null; drawCust(); drawCart(); } }, t('Clear')) : null));
     bar.replaceChildren(h('div', {}, h('small', {}, cart.reduce((a, l) => a + l.qty, 0) + ' items'), h('b', { class: 'big' }, money(tot.total))),
-      h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, t('Charge')));
+      h('button', { class: 'btn big-btn', disabled: !cart.length, onclick: () => pay() }, C.licensed() ? t('Charge') : 'Licence needed'));
   }
 
   const sel2 = (ms) => sel(ms.map((m) => [m.id, m.label + (m.number ? ' ' + m.number : '')]), ms[0].id);
   async function pay() {
+    if (!C.licensed()) return needLicence();
     const tot = C.cartTotals(cart, discount);
     const f = { cash: inp({ type: 'number', inputmode: 'decimal', value: tot.total }), mpesa: inp({ type: 'number', inputmode: 'decimal', value: '' }), card: inp({ type: 'number', inputmode: 'decimal', value: '' }), cheque: inp({ type: 'number', inputmode: 'decimal', value: '' }), bank: inp({ type: 'number', inputmode: 'decimal', value: '' }), credit: inp({ type: 'number', inputmode: 'decimal', value: '' }) };
     const on = (k) => C.kindOn(k);

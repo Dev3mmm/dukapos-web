@@ -211,7 +211,7 @@ async function settingsPanel() {
       connected ? h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: async (e) => { e.target.disabled = true; const u = await checkUpdate(); e.target.disabled = false; if (!u) return toast('Could not check. Are you online?', 3500); if (!u.newer) return toast('You have the latest version (' + u.current + ')', 3500); if (await confirmBox('Version ' + u.latest + ' is ready' + (u.notes ? ': ' + u.notes : '') + '. Download it now? Open the file when it finishes to install. Your shop data stays.')) downloadUpdate(u.url); } }, 'Check for updates')) : null));
 }
 function cloudCard() {
-  const st = Sync.status(); const card = h('div', { class: 'card', id: 'cloud-card' }, h('h4', {}, 'Cloud sync (paid add-on)'));
+  const st = Sync.status(); const card = h('div', { class: 'card', id: 'cloud-card' }, h('h4', {}, 'Licence and cloud sync (paid)'));
   const redraw = () => { const n = cloudCard(); card.replaceWith(n); };
   const urlIn = inp({ value: Sync.url(), placeholder: 'https://… (cloud address)' });
   if (!st.linked) {

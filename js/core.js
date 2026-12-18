@@ -64,6 +64,7 @@ const uid = db.uid;
 export async function boot() {
   await db.open();
   db.persist();
+  state.licUntil = await db.getSetting('licenseUntil', 0);
   state.shop = {
     name: await db.getSetting('shopName', 'My Shop'),
     theme: await db.getSetting('theme', ''), logo: await db.getSetting('logo', ''), credHour: await db.getSetting('credHour', 10), siteUrl: await db.getSetting('siteUrl', ''),
@@ -103,7 +104,14 @@ export async function boot() {
 // Shop-wide settings that every till must share (owner PIN, name on receipts...) travel through the synced `config` record.
 const CFG_KEYS = ['name', 'phone', 'footer', 'ownerPin', 'cashierPin', 'lowDefault', 'credGap', 'payInfo', 'kraPin', 'vatOn', 'lang', 'payMethods', 'tillNo', 'paybillNo', 'paybillAcc', 'bankInfo', 'smsGateway', 'logo', 'credHour', 'theme'];
 const CFG_DB = { name: 'shopName', phone: 'shopPhone' };
+// Licence: stock can always be added, but selling needs a paid plan. The owner's phone learns the plan end date from the cloud; other phones get it through the synced config record.
+export const licensed = () => (state.licUntil || 0) > Date.now();
+export async function setLicense(until) {
+  until = Number(until) || 0; if (until === state.licUntil) return;
+  state.licUntil = until; await db.setSetting('licenseUntil', until); await db.put('config', { id: 'license', until }); dispatchEvent(new Event('licensechanged'));
+}
 export async function applyConfig(rec) {
+  if (rec.id === 'license') { if ((Number(rec.until) || 0) !== state.licUntil) { state.licUntil = Number(rec.until) || 0; await db.setSetting('licenseUntil', state.licUntil); dispatchEvent(new Event('licensechanged')); } return; }
   for (const k of CFG_KEYS) if (rec[k] !== undefined && rec[k] !== state.shop[k]) { state.shop[k] = rec[k]; await db.setSetting(CFG_DB[k] || k, rec[k]); dispatchEvent(new Event('shopchanged')); }
 }
 export async function saveShop(patch) {
@@ -528,6 +536,7 @@ export function cartTotals(items, discount = 0) {
   return { sub, disc, total: sub - disc };
 }
 export async function makeSale({ items, discount = 0, pay, customer, mpesaRef = '', cashier = 'owner', refs = {}, payTo = {}, level = 'retail', orderRef = '', delivery = null, depositUsed = 0 }) {
+  if (!licensed()) throw new Error('This shop is not licensed yet. You can add stock, but selling starts after you pay for a licence (More, Settings, Cloud sync).');
   if (!items.length) throw new Error('Cart is empty');
   const t = cartTotals(items, discount);
   const paid = PAY.reduce((a, [k]) => a + (pay[k] || 0), 0) + (pay.credit || 0);
