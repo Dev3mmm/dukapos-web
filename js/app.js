@@ -146,6 +146,9 @@ window.onInboundSms = async (phone, text) => { await C.handleInboundSms(phone, t
   if ('serviceWorker' in navigator && !window.AndroidBridge) navigator.serviceWorker.register('sw.js').catch(() => {});
   await C.boot(); document.title = C.S.shop.name; applyTheme(C.S.shop.theme);
   // A seller who opens the invite link on the hub's address joins the hub by itself, then signs in with their PIN.
+  // The owner opens the shop on a computer from a link (More, Settings, Cloud sync, Show shop key): the key is in the part after #, which is never sent to any server.
+  const cm = /^#cloud=([A-Za-z0-9]+\.[A-Za-z0-9]+)/.exec(location.hash);
+  if (cm) { try { await Sync.load(); if (!Sync.isLinked()) await Sync.link(undefined, cm[1]); } catch (e) { console.warn(e); } history.replaceState(null, '', location.pathname); location.reload(); return; }
   const jm = /^#join=([A-Za-z0-9]+)/.exec(location.hash);
   if (jm) { try { await Sync.load(); const o = await Sync.hubOrigin(); if (o) { await Sync.joinHub(o, jm[1].toUpperCase()); history.replaceState(null, '', location.pathname); location.reload(); return; } } catch (e) { console.warn(e); } }
   await splash();
