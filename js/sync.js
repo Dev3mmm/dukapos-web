@@ -166,10 +166,12 @@ export async function syncNow(force = false) {
   const cloud = !!(state.cfg && state.cfg.key), hub = !!(state.hub && state.hub.url);
   if ((!cloud && !hub) || state.running) return false;
   // One-time repair: before 1.0.122 a record pulled from the hub was marked "already on the cloud", so some never got there. Send everything once; the cloud ignores what it already has.
-  if (cloud && !(await db.getSetting('cloudResend1', false))) {
-    for (const st of SYNC_STORES) for (const r of await db.all(st)) { if (r._sent && r._sent.cloud === r.updatedAt) { const { cloud: _c, ...rest } = r._sent; await db.putRaw(st, { ...r, _sent: rest, _dirty: 1 }); } }
-    await db.setSetting('cloudResend1', true);
+  for (const [on, kind, flag] of [[cloud, 'cloud', 'cloudResend1'], [hub, 'hub', 'hubResend1']]) {
+    if (!on || await db.getSetting(flag, false)) continue;
+    for (const st of SYNC_STORES) for (const r of await db.all(st)) { if (r._sent && r._sent[kind] === r.updatedAt) { const rest = { ...r._sent }; delete rest[kind]; await db.putRaw(st, { ...r, _sent: rest, _dirty: 1 }); } }
+    await db.setSetting(flag, true);
   }
+
   state.running = true; state.error = ''; state.hubError = ''; emit();
   let touched = false;
   if (hub) {
