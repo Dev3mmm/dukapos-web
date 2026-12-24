@@ -47,6 +47,13 @@ async function creditPanel() {
           if (d.remindersOff && d.stoppedBy === 'customer' && !(await confirmBox('This customer replied STOP. Start texting them again?', 'Start again'))) return;
           await C.setRemindersOff(d.id, !d.remindersOff, 'owner'); box.parentNode.parentNode.refresh();
         } }, d.remindersOff ? 'Resume texts' : 'Stop texts'))); }) : h('div', { class: 'empty' }, t('Nobody owes you. Credit sales appear here.')));
+  const q = inp({ class: 'search', type: 'search', placeholder: 'Search a name or phone number' });
+  q.addEventListener('input', () => {
+    const w = q.value.trim().toLowerCase(); let n = 0;
+    box.querySelectorAll('.prow').forEach((r) => { const hit = !w || r.textContent.toLowerCase().includes(w); r.hidden = !hit; if (hit && r.querySelector('.pact')) n += 1; });
+    const sl = box.querySelector('.statline'); if (sl && sl.firstChild) sl.firstChild.textContent = w ? n + ' of ' + ds.length + ' owing' : ds.length + ' owing';
+  });
+  box.insertBefore(h('div', { class: 'toolbar' }, q), box.querySelector('.statline'));
   return box;
 }
 // Write down a debt by hand: old balances from before the till, or goods given on credit that were not rung up here.
@@ -261,11 +268,11 @@ async function waitPanel() {
   // Most asked for: how many different people want each item, with the photo, so you know what to stock.
   const demandBox = () => { const dl = C.demandList().slice(0, 8); if (!dl.length) return null;
     return h('div', { class: 'card' }, h('b', {}, 'Most asked for'), ...dl.map((o) => h('div', { class: 'retrow' }, o.photo ? h('img', { src: o.photo, alt: '', style: 'width:42px;height:42px;object-fit:cover;border-radius:.3rem' }) : null,
-      h('span', {}, o.label + (o.pid ? '' : ' · not in shop')), h('b', { class: o.n >= 4 ? 'bad' : '' }, o.n + (o.n === 1 ? ' person' : ' people') + (o.n >= 4 ? ' · STOCK IT' : ''))))); };
+      h('span', {}, o.label + (o.pid ? '' : ' · not in shop')), h('b', { class: o.n >= 3 ? 'bad' : '' }, o.n + (o.n === 1 ? ' person' : ' people') + (o.n >= 3 ? ' · STOCK IT' : ''))))); };
   const list = h('div', {});
   const draw = (q) => { q = String(q || '').toLowerCase().trim(); const m = [...by.entries()].filter(([phone, arr]) => !q || (phone + ' ' + showPhone(phone) + ' ' + arr.map((w) => (w.name || '') + ' ' + C.waiterLabel(w)).join(' ')).toLowerCase().includes(q)); list.replaceChildren(...(m.length ? m.map(row) : [h('div', { class: 'empty' }, by.size ? 'Nothing matches.' : emptyMsg)])); };
   const row = ([phone, arr]) => h('div', { class: 'prow' },
-      h('div', { class: 'pmain' }, h('b', {}, arr[0].name || showPhone(phone)), h('small', {}, showPhone(phone)),
+      h('div', { class: 'pmain' }, h('b', {}, arr[0].name || (phone ? showPhone(phone) : 'Customer (no phone)')), h('small', {}, phone ? showPhone(phone) : 'No phone, a note of what people ask for'),
         ...arr.map((w) => { const p = w.pid && C.S.byId.get(w.pid); return h('div', { class: 'retrow' }, h('span', {}, C.waiterLabel(w) + (p ? ' \u00B7 ' + p.stock + ' in stock' : ' \u00B7 not in shop yet')),
           h('button', { class: 'btn sm ghost', onclick: () => itemDialog(phone, w) }, 'Edit'),
           p && p.stock > 0 ? h('button', { class: 'btn sm', onclick: async () => { const n = await C.notifyWaiters(w.pid); C.flushOutbox(); toast(n + ' SMS queued'); refresh(); } }, 'Text now') : null,

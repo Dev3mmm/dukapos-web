@@ -925,12 +925,13 @@ export async function creditReminders() {
 export const waitingFor = (pid) => state.waiters ? state.waiters.filter((w) => w.pid === pid && !w.notified) : [];
 export async function loadWaiters() { state.waiters = (await db.all('waitlist')).filter((w) => !w.deleted); }
 export async function addWaiter({ pid, phone, name, want, photo = '' }) {
-  const n = normPhone(phone); if (!n) throw new Error('Phone number looks wrong');
   want = String(want || '').trim(); pid = pid || null; if (!pid && !want) throw new Error('Say what they want');
+  // A phone number is optional when it is just a note of what people ask for; without one they cannot be texted later.
+  const n = String(phone || '').trim() ? normPhone(phone) : ''; if (String(phone || '').trim() && !n) throw new Error('Phone number looks wrong');
   await loadWaiters();
-  const dup = state.waiters.find((w) => !w.notified && w.phone === n && (pid ? w.pid === pid : !w.pid && (w.want || '').toLowerCase() === want.toLowerCase()));
+  const dup = n && state.waiters.find((w) => !w.notified && w.phone === n && (pid ? w.pid === pid : !w.pid && (w.want || '').toLowerCase() === want.toLowerCase()));
   if (dup) { if (photo && !dup.photo) { dup.photo = photo; await db.put('waitlist', dup); await loadWaiters(); } return dup; }
-  const known = state.waiters.find((w) => w.phone === n && w.name); const cu = await customerByPhone(n);
+  const known = n && state.waiters.find((w) => w.phone === n && w.name); const cu = n ? await customerByPhone(n) : null;
   const w = { pid, want: pid ? '' : want, phone: n, name: name || (known && known.name) || (cu && cu.name) || '', ts: Date.now(), notified: false, ...(photo ? { photo } : {}) };
   await db.put('waitlist', w); await loadWaiters(); return w;
 }
@@ -952,7 +953,7 @@ export function demandList() {
   for (const w of state.waiters || []) {
     const k = w.pid ? 'p' + w.pid : 'w' + String(w.want || '').toLowerCase().replace(/\s+/g, ' ').trim();
     const o = g.get(k) || { key: k, label: waiterLabel(w), pid: w.pid || null, phones: new Set(), photo: '', last: 0 };
-    o.phones.add(w.phone); if (w.photo && !o.photo) o.photo = w.photo; o.last = Math.max(o.last, w.ts || 0); g.set(k, o);
+    o.phones.add(w.phone || 'n' + w.id); if (w.photo && !o.photo) o.photo = w.photo; o.last = Math.max(o.last, w.ts || 0); g.set(k, o);
   }
   return [...g.values()].map((o) => ({ ...o, n: o.phones.size })).sort((a, b) => b.n - a.n || b.last - a.last);
 }
@@ -963,7 +964,7 @@ async function smsWaiter(w, p, text) {
 }
 export async function notifyWaiters(pid, text) {
   const p = state.byId.get(pid); let n = 0;
-  for (const w of waitingFor(pid)) {
+  for (const w of waitingFor(pid).filter((x) => x.phone)) {
     if (p) await smsWaiter(w, p, text); else { await queueSms(w.phone, text || (state.shop.name + ': the item you asked for is back in stock. Come and get yours.'), 'waitlist'); w.notified = true; w.notifiedAt = Date.now(); await db.put('waitlist', w); }
     n++;
   }
@@ -976,7 +977,7 @@ export async function autoNotifyWaiters(p) {
   const words = (t) => String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((x) => x.replace(/s$/, ''));
   const have = new Set(words([p.name, p.brand, p.partNo, p.category, p.fits, p.xref].join(' ')));
   let n = 0;
-  for (const w of state.waiters.filter((x) => !x.notified && !x.pid && x.want)) { const ww = words(w.want); if (ww.length && ww.every((x) => have.has(x))) { await smsWaiter(w, p); n++; } }
+  for (const w of state.waiters.filter((x) => !x.notified && !x.pid && x.want && x.phone)) { const ww = words(w.want); if (ww.length && ww.every((x) => have.has(x))) { await smsWaiter(w, p); n++; } }
   n += await notifyWaiters(p.id);
   if (n) flushOutbox();
   return n;

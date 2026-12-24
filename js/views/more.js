@@ -26,14 +26,34 @@ export function render(start) {
   ];
   if (C.can('settings')) panels.splice(2, 0, ['team', t('Sellers'), teamPanel], ['online', t('Online shop'), onlinePanel]);
   if (C.can('settings')) panels.push(['log', 'Activity log', logPanel], ['settings', t('Settings'), settingsPanel]);
-  return subtabs(panels, start);
+  const root = subtabs(panels, start); root.classList.add('morewrap'); return root;
 }
 
 async function salesPanel() {
-  const ss = await C.recentSales(60); const box = h('div', {});
-  add(box, h('div', { class: 'toolbar' }, h('b', {}, 'Last ' + ss.length + ' sales'), h('button', { class: 'btn sm ghost', onclick: exportSales }, 'Export all sales (CSV)')), ss.length ? ss.map((s) => h('div', { class: 'prow' + (s.voided ? ' out' : ''), onclick: () => showSale(s, box) },
+  const box = h('div', {});
+  const recent = await C.recentSales(60);
+  let all = null;
+  const q = inp({ class: 'search', type: 'search', placeholder: 'Find a receipt: number, item, M-Pesa code, phone or amount' });
+  const list = h('div', { class: 'saleslist' });
+  const payTxt = (s) => ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((k) => s.pay[k]).join(' + ').replace('mpesa', 'M-Pesa').replace('bank', 'bank transfer');
+  const row = (s) => h('div', { class: 'prow' + (s.voided ? ' out' : ''), onclick: () => showSale(s, box) },
     h('div', { class: 'pmain' }, h('b', {}, s.no + (s.voided ? ' (returned)' : '')), h('small', {}, dateStr(s.ts) + ' ' + timeStr(s.ts) + ' · ' + s.items.length + ' item(s) · ' + s.cashier)),
-    h('div', { class: 'pnum' }, h('b', {}, money(s.total)), h('small', {}, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((k) => s.pay[k]).join(' + ').replace('mpesa', 'M-Pesa').replace('bank', 'bank transfer'))))) : h('div', { class: 'empty' }, 'No sales yet.'));
+    h('div', { class: 'pnum' }, h('b', {}, money(s.total)), h('small', {}, payTxt(s))));
+  const hay = (s) => [s.no, s.mpesaRef, s.customerPhone, s.cashier, String(Math.round(s.total)), dateStr(s.ts), ...s.items.map((i) => i.name)].filter(Boolean).join(' ').toLowerCase();
+  let seq = 0;
+  const draw = async () => {
+    const my = ++seq; const term = q.value.trim().toLowerCase();
+    if (!term) { list.replaceChildren(...(recent.length ? recent.map(row) : [h('div', { class: 'empty' }, 'No sales yet.')])); head.textContent = 'Last ' + recent.length + ' sales'; return; }
+    if (!all) all = (await db.all('sales')).sort((a, b) => b.ts - a.ts);
+    if (my !== seq) return;
+    const words = term.split(/\s+/); const hits = all.filter((s) => { const x = hay(s); return words.every((w) => x.includes(w)); });
+    head.textContent = hits.length + (hits.length === 1 ? ' receipt found' : ' receipts found') + (hits.length > 100 ? ', showing 100' : '');
+    list.replaceChildren(...(hits.length ? hits.slice(0, 100).map(row) : [h('div', { class: 'empty' }, 'No receipt matches "' + q.value.trim() + '". Try the receipt number, an item name or the amount.')]));
+  };
+  q.addEventListener('input', draw);
+  const head = h('b', {}, '');
+  add(box, h('div', { class: 'toolbar' }, q), h('div', { class: 'toolbar' }, head, h('button', { class: 'btn sm ghost', onclick: exportSales }, 'Export all sales (CSV)')), list);
+  draw();
   return box;
 }
 async function exportSales() {

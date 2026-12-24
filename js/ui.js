@@ -29,6 +29,14 @@ export function productSelect(products, label = (p) => p.name, findFn) {
 }
 
 // Sub-tabs that keep every panel in one screen. panels = [[key, label, renderFn]]
+// Any long list of rows (more than 5) gets a quick "type to filter" box, unless the panel already has its own search.
+function addFilter(body) {
+  const rows = [...body.querySelectorAll('.prow, .srow')];
+  if (rows.length < 6 || body.querySelector('.search, input[type=search]')) return;
+  const q = h('input', { class: 'search listfilter', type: 'search', placeholder: 'Search this list' });
+  q.addEventListener('input', () => { const w = q.value.trim().toLowerCase(); rows.forEach((r) => { r.hidden = !!w && !r.textContent.toLowerCase().includes(w); }); });
+  body.prepend(h('div', { class: 'toolbar' }, q));
+}
 export function subtabs(panels, start) {
   const body = h('div', { class: 'subbody' });
   const bar = h('div', { class: 'subtabs' });
@@ -38,6 +46,7 @@ export function subtabs(panels, start) {
     [...bar.children].forEach((b) => b.classList.toggle('on', b.dataset.k === key));
     body.replaceChildren(); const p = panels.find((x) => x[0] === key);
     body.append(await p[2]());
+    addFilter(body);
   };
   panels.forEach(([k, label]) => bar.append(h('button', { 'data-k': k, onclick: () => show(k) }, label)));
   const root = h('div', { class: 'subwrap' }, bar, body);

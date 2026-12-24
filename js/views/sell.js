@@ -131,19 +131,34 @@ export function render() {
   };
   function asked(text) {
     const want = inp({ placeholder: 'What they asked for', value: text || '' }); const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
+    // As they type: "someone already asked for this" (tap Yes and this customer is counted with them) or "you already sell this".
+    let pid = null; const sg = h('div', { class: 'askhits' });
+    const hits = () => {
+      pid = null; sg.replaceChildren(); const txt = want.value.trim().toLowerCase(); if (txt.length < 2) return;
+      const ws = txt.split(/\s+/).map((w) => w.replace(/s$/, '')).filter(Boolean);
+      C.demandList().filter((o) => ws.every((w) => o.label.toLowerCase().includes(w))).slice(0, 3).forEach((o) => sg.append(h('div', { class: 'hint' },
+        h('div', {}, h('b', {}, 'Already asked for: ' + o.label), h('div', {}, o.n + (o.n === 1 ? ' person has' : ' people have') + ' asked' + (o.n >= 3 ? ' · worth stocking' : '') + '. Is it the same item?')),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => { want.value = o.label; pid = o.pid; sg.replaceChildren(h('small', { class: 'ok' }, 'Counted with the others. Save to add this customer.')); } }, 'Yes, same'))));
+      C.S.products.filter((p) => !p.deleted && ws.every((w) => [p.name, p.brand, p.partNo].join(' ').toLowerCase().includes(w))).slice(0, 3).forEach((p) => sg.append(h('div', { class: 'hint' },
+        h('div', {}, h('b', {}, 'In your shop: ' + p.name), h('div', {}, p.stock > 0 ? p.stock + ' in stock, you can sell it now.' : 'Out of stock right now.')),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { want.value = p.name; pid = p.id; sg.replaceChildren(h('small', { class: 'ok' }, 'Linked to ' + p.name + '. Save to add this customer.')); } }, 'Use this item'))));
+    };
+    want.addEventListener('input', hits); if (want.value) hits();
     let photo = ''; const pv = h('img', { alt: '', hidden: true, style: 'max-height:80px;max-width:140px;border-radius:.4rem' });
     const shot = h('button', { type: 'button', class: 'btn sm ghost', onclick: async () => { const d = await cameraPhoto(); if (d) { photo = d; pv.src = d; pv.hidden = false; } } }, 'Add photo of the item');
-    const close = modal('Customer asked for an item you do not have', h('div', {}, h('p', {}, 'It goes on the waitlist. When you add this item to stock, they get a text.'), field('Item', want), h('div', { class: 'row wrap' }, shot, pv), field(t('Phone'), ph), field(t('Name'), nm),
-      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ want: want.value, phone: ph.value, name: nm.value, photo }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
+    const close = modal('Customer asked for an item you do not have', h('div', {}, h('p', {}, 'Write it down so you know what to stock. Add their phone and they get a text when it arrives.'), field('Item', want), sg, h('div', { class: 'row wrap' }, shot, pv), field('Phone (optional)', ph), field(t('Name'), nm),
+      h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid, want: want.value, phone: ph.value, name: nm.value, photo }); close();
+          const k = pid ? 'p' + pid : 'w' + want.value.toLowerCase().replace(/\s+/g, ' ').trim(); const o = C.demandList().find((x) => x.key === k);
+          toast('Saved. ' + (o ? o.n + (o.n === 1 ? ' person has' : ' people have') + ' asked for it' + (o.n >= 3 ? ' · stock it!' : '') : '') + (ph.value.trim() ? ' They get a text when it arrives.' : ''), 4500); } catch (e) { toast(e.message); } } }, t('Save request')))));
   }
   function outOfStock(p) {
     const ph = inp({ type: 'tel', placeholder: 'Customer phone 07xx xxx xxx' }); const nm = inp({ placeholder: 'Name (optional)' });
     const close = modal(p.name + ' is out of stock', h('div', {}, h('p', {}, 'Take the customer\'s number. When it is back, you can tell them with one tap.'), field(t('Phone'), ph), field(t('Name'), nm),
       h('div', { class: 'row wrap end' },
         h('button', { class: 'btn ghost', onclick: () => { close(); addProduct(p); } }, t('Sell anyway')),
-        h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Add to waitlist')))));
+        h('button', { class: 'btn', onclick: async () => { try { await C.addWaiter({ pid: p.id, phone: ph.value, name: nm.value }); close(); toast('Added to waitlist'); } catch (e) { toast(e.message); } } }, t('Save request')))));
   }
-  const tile = (p) => h('button', { class: 'prd' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
+  const tile = (p) => h('button', { 'data-i': p.name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase(), class: 'prd' + (p.stock <= 0 ? ' out' : p.stock <= p.minStock ? ' low' : ''), onclick: () => (p.stock <= 0 ? outOfStock(p) : choose(p)) },
     h('div', { class: 'pd-main' }, h('b', {}, p.name), (p.partNo || p.brand || p.loc) ? h('small', {}, [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' \u00B7 ')) : null),
     h('div', { class: 'pd-price' }, h('b', {}, money(C.priceOf(p, level))), h('small', {}, (showSold && soldMap.get(p.id) ? soldMap.get(p.id) + ' sold \u00B7 ' : '') + stockTxt(p) + (p.sellBy === 'weight' ? ' \u00B7 by weight' : ''))),
     h('span', { class: 'pd-add', 'aria-hidden': 'true' }, p.stock <= 0 ? '!' : '+'));
@@ -319,7 +334,11 @@ export function render() {
         : h('b', { class: 'bad' }, 'Over by ' + money(Math.abs(left)));
       info.replaceChildren(note, change ? h('span', {}, ' · Change ' + money(change)) : null);
       credRow.hidden = !(v.credit > 0);
+      markQuick();
     };
+    // The "All cash / All M-Pesa / All credit" chip that matches what is typed lights up, so the cashier sees which one is on.
+    const chipEls = {};
+    const markQuick = () => { const act = Object.keys(f).find((k) => num(f[k].value) >= tot.total - 0.5 && Object.keys(f).every((o) => o === k || !num(f[o].value))); Object.entries(chipEls).forEach(([m, el]) => { el.classList.toggle('on', m === act); el.setAttribute('aria-pressed', m === act ? 'true' : 'false'); }); };
     const all = (m) => { Object.keys(f).forEach((k) => (f[k].value = k === m ? tot.total : '')); refresh(); };
     Object.values(f).forEach((i) => i.addEventListener('input', refresh)); tender.addEventListener('input', refresh); phone.addEventListener('input', refresh); cname.addEventListener('input', refresh);
     later.addEventListener('change', () => {
@@ -433,11 +452,12 @@ export function render() {
         showReceipt(sale, bal);
       } catch (e) { toast(e.message); btn.disabled = false; }
     };
+    setTimeout(markQuick, 0);
     const go = h('button', { class: 'btn big-btn', onclick: (e) => doSale(e.target) }, t('Complete sale'));
     const close = modal('Pay ' + money(tot.total), h('div', { class: 'pay' },
       h('label', { class: 'chk later' }, later, h('span', {}, 'Customer is taking the goods on credit, or did not pay in full')),
       depBox,
-      h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((m) => m === 'credit' || on(m)).map((m) => h('button', { class: 'chip', onclick: () => all(m) }, 'All ' + C.payName(m).replace('Bank transfer', 'bank')))),
+      h('div', { class: 'quick' }, ['cash', 'mpesa', 'card', 'cheque', 'bank', 'credit'].filter((m) => m === 'credit' || on(m)).map((m) => (chipEls[m] = h('button', { class: 'chip', 'aria-pressed': 'false', onclick: () => all(m) }, 'All ' + C.payName(m).replace('Bank transfer', 'bank'))))),
       h('div', { class: 'grid2' }, field(t('Cash'), f.cash), field('M-Pesa', f.mpesa), on('card') ? field(t('Card'), f.card) : null, on('cheque') ? field('Cheque', f.cheque) : null, on('bank') ? field('Bank transfer', f.bank) : null, field(t('Credit (pay later)'), f.credit)),
       on('cheque') ? field('Cheque number', chequeNo) : null, on('bank') ? field('Bank reference', bankRef) : null,
       Object.entries(pickTo).map(([k, el]) => field('Paid to which ' + C.payName(k) + ' account?', el)),
@@ -455,8 +475,8 @@ export function render() {
   }
 
   root.append(
-    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn scanbtn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan'))),
-    custBar, h('div', { class: 'sell-grid' }, h('div', {}, catBar, perBar, results), cartBox), bar);
+    h('div', { class: 'sell-top' }, search, h('button', { class: 'btn scanbtn', onclick: () => openScanner({ continuous: true, onCode: fromCode, search: (q) => C.findProducts(q, 6), pick: pickFound, create: C.can('edit') ? createFromScan : null, lookup: lookupBarcode, undo: undoLast, cartApi: { lines: () => cart.map((l) => ({ name: l.name, qty: l.qty, total: l.qty * l.price, hot: !!(lastAdded.length && lastAdded[lastAdded.length - 1].pid === l.pid) })), adjust: (i, d) => { const l = cart[i]; if (!l) return; l.qty += d; if (l.qty <= 0) cart.splice(i, 1); drawCart(); }, remove: (i) => { cart.splice(i, 1); drawCart(); } } }) }, t('Scan')), h('button', { class: 'btn ghost askbtn', title: 'A customer asked for something you do not have: write it down', onclick: () => asked(search.value) }, '+ ', t('Missing item'))),
+    custBar, h('div', { class: 'sell-grid' }, h('div', {}, catBar, perBar, results), h('div', { class: 'sellside' }, cartBox, bar)));
   drawCats(); drawPer(); showResults(); drawCust(); drawCart(); loadFrequent();
   setTimeout(() => { if (matchMedia('(pointer:fine)').matches) search.focus(); }, 50);
   return root;

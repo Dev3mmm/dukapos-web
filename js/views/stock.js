@@ -15,7 +15,10 @@ import { openInsights } from './insights.js';
 import { openQuickFill } from './quickfill.js';
 
 const UNITS = ['pcs', 'tablet', 'capsule', 'ml', 'sachet', 'strip', 'bottle', 'tube', 'kg', 'g', 'litre', 'bag', 'carton', 'pair', 'metre', 'box', 'dozen', 'roll'];
-let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false; const openFam = new Set();
+let filter = 'all'; let page = 0; let q = ''; let cat = ''; let group = false; let pageSize = 25; const openFam = new Set();
+// Remember where the owner was (filter, search, category, page) so a reload puts them back.
+try { const v = JSON.parse(localStorage.getItem('duka.stock') || '{}'); filter = v.filter || filter; page = v.page || 0; q = v.q || ''; cat = v.cat || ''; group = !!v.group; pageSize = [25, 50, 100].includes(v.size) ? v.size : 25; } catch { /* first run */ }
+const saveView = () => { try { localStorage.setItem('duka.stock', JSON.stringify({ filter, page, q, cat, group, size: pageSize })); } catch { /* private mode */ } };
 
 export function render() {
   if (window.__stockFilter) { filter = window.__stockFilter; window.__stockFilter = ''; page = 0; }
@@ -55,6 +58,16 @@ export function render() {
     return group || cat ? rows.slice().sort((a, b) => (!a.category - !b.category) || (a.category || '').toLowerCase().localeCompare((b.category || '').toLowerCase()) || a.name.localeCompare(b.name)) : rows;
   };
 
+  // Numbered pages with Back and Next, a page-size picker, and a jump to the top of the list when the page changes.
+  function pager(total) {
+    const pages = Math.ceil(total / pageSize); const go = (n) => { page = Math.max(0, Math.min(pages - 1, n)); draw(); const m = document.getElementById('main'); if (m) m.scrollTop = 0; };
+    const nums = []; const near = new Set([0, pages - 1, page - 1, page, page + 1]); let last = -1;
+    for (let i = 0; i < pages; i++) { if (!near.has(i)) continue; if (i - last > 1) nums.push(h('span', { class: 'pg-gap' }, '…')); nums.push(h('button', { class: 'pg' + (i === page ? ' on' : ''), 'aria-label': 'Page ' + (i + 1), 'aria-current': i === page ? 'page' : null, onclick: () => go(i) }, String(i + 1))); last = i; }
+    const size = sel([['25', '25 per page'], ['50', '50 per page'], ['100', '100 per page']], String(pageSize), { onchange: (e) => { pageSize = Number(e.target.value); page = 0; draw(); } });
+    return h('div', { class: 'pager pg-bar' }, h('span', { class: 'pg-info' }, (page * pageSize + 1) + '–' + Math.min(total, page * pageSize + pageSize) + ' of ' + total),
+      h('div', { class: 'pg-nums' }, h('button', { class: 'pg', disabled: page === 0, onclick: () => go(page - 1) }, '‹ Back'), ...nums, h('button', { class: 'pg', disabled: page >= pages - 1, onclick: () => go(page + 1) }, 'Next ›')), size);
+  }
+
   function draw() {
     const cats = catList(); const sorted = [...cats.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
     catSel.replaceChildren(h('option', { value: '' }, 'All categories (' + C.S.products.length + ')'), ...sorted.map((k) => h('option', { value: k, selected: k === cat }, k + ' (' + cats.get(k) + ')')), ...(cats.get('') ? [h('option', { value: '\u0000none', selected: cat === '\u0000none' }, 'No category (' + cats.get('') + ')')] : []));
@@ -67,7 +80,8 @@ export function render() {
     const units = []; const seen = new Set();
     for (const p of rows) { if (p.family) { if (seen.has(p.family)) continue; seen.add(p.family); units.push({ fam: p.family, members: rows.filter((x) => x.family === p.family), p }); } else units.push({ p }); }
     const expandAll = !!q || filter !== 'all' || !!cat;
-    const slice = units.slice(page * 40, page * 40 + 40); const out = []; let lastCat = null;
+    if (page * pageSize >= units.length) page = Math.max(0, Math.ceil(units.length / pageSize) - 1); saveView();
+    const slice = units.slice(page * pageSize, page * pageSize + pageSize); const out = []; let lastCat = null;
     for (const u of slice) {
       const p = u.p;
       if ((group || cat) && (p.category || '').trim().toLowerCase() !== lastCat) { lastCat = (p.category || '').trim().toLowerCase(); out.push(h('div', { class: 'cathead' }, (lastCat ? (sorted.find((k) => k.toLowerCase() === lastCat) || p.category) : 'No category') + ' (' + rows.filter((x) => (x.category || '').trim().toLowerCase() === lastCat).length + ')')); }
@@ -78,11 +92,8 @@ export function render() {
         h('div', { class: 'sacts' }, expandAll ? null : h('button', { class: 'btn sm ghost', 'aria-label': 'Show or hide the types', onclick: () => { if (openFam.has(u.fam)) openFam.delete(u.fam); else openFam.add(u.fam); draw(); } }, open ? '\u25B2' : '\u25BC'), C.can('edit') ? h('button', { class: 'btn sm', 'aria-label': 'Edit the types', onclick: () => openVariants({ family: u.fam }, draw) }, '\u270E') : null)));
       if (open) for (const m of u.members) out.push(row(m, true));
     }
-    list.replaceChildren(...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
-      units.length > 40 ? h('div', { class: 'pager' },
-        h('button', { class: 'btn ghost', disabled: page === 0, onclick: () => { page--; draw(); } }, 'Back'),
-        h('span', {}, (page * 40 + 1) + '-' + Math.min(units.length, page * 40 + 40) + ' of ' + units.length),
-        h('button', { class: 'btn ghost', disabled: (page + 1) * 40 >= units.length, onclick: () => { page++; draw(); } }, 'Next')) : null);
+    list.replaceChildren(...(units.length > pageSize ? [pager(units.length)] : []), ...(out.length ? out : [h('div', { class: 'empty' }, filter === 'all' && !cat && !q ? 'No products here yet. Tap Add product or Import.' : 'Nothing matches these filters.')]),
+      ...(units.length > pageSize ? [pager(units.length)] : []));
   }
   // Put all the products now showing under one category (for example every arm bush under "Arm bushing").
   function bulkCategory(rows) {
@@ -96,7 +107,7 @@ export function render() {
   const row = (p, sub = false) => {
     const st = p.stock <= 0 ? 'out' : p.stock <= p.minStock ? 'low' : '';
     const meta = [p.partNo, p.brand && (p.brand + (p.grade ? ' ' + p.grade : '')), p.barcode, p.category, p.loc && ('Shelf ' + p.loc)].filter(Boolean).join(' · ');
-    return h('div', { class: 'srow' + (sub ? ' sub' : '') + (st ? ' ' + st : '') },
+    return h('div', { 'data-i': p.name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase(), class: 'srow' + (sub ? ' sub' : '') + (st ? ' ' + st : '') },
       h('div', { class: 'sinfo', onclick: () => (C.can('edit') ? edit(p) : receive(p)) }, h('b', {}, p.name), meta ? h('small', {}, meta) : null, p.fits ? h('small', {}, 'Fits: ' + p.fits) : null, gapTags(p) ? h('small', { class: 'bad' }, 'Missing: ' + gapTags(p)) : null, expTag(p)),
       h('div', { class: 'sright' }, h('b', {}, money(p.price)), h('span', { class: 'qty ' + st }, p.stock + ' ' + (p.unit || 'pcs'))),
       h('div', { class: 'sacts' }, h('button', { class: 'btn sm', 'aria-label': 'Add stock', title: 'Add stock', onclick: () => receive(p) }, '+'), C.can('edit') ? h('button', { class: 'btn sm ghost', 'aria-label': 'Edit', title: 'Edit', onclick: () => edit(p) }, '\u270E') : null));
